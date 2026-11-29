@@ -131,6 +131,37 @@ client = Warmbly(
 See the [Retries guide](retries.md) for the retry policy and the
 [Async guide](async.md) for the asynchronous client.
 
+## Agency API keys
+
+An agency (a company running many client workspaces) can create agency API
+keys, prefixed `wmagency_`. On the agency's own routes they work as is:
+
+```python
+from warmbly import Warmbly
+
+agency = Warmbly(api_key="wmagency_...")
+for client_workspace in agency.agency.list_clients(agency_id):
+    print(client_workspace)
+```
+
+Every other resource acts in one workspace, so an agency key names the client
+workspace with the `organization` option, sent as the `Warmbly-Organization`
+header (or set `WARMBLY_ORGANIZATION`). Without it the server answers
+`400 agency_key_organization_required`:
+
+```python
+acme = Warmbly(api_key="wmagency_...", organization="<client workspace id>")
+acme.campaigns.list()
+
+# Or per call:
+agency.campaigns.list(options={"headers": {"Warmbly-Organization": "<id>"}})
+```
+
+An agency key never manages workspace API keys or OAuth applications, never
+opens a realtime socket, and never connects mailboxes with credentials. The
+`agency_*` scopes are only ever held by agency keys; see `AGENCY_SCOPES` and
+`AGENCY_KEY_GRANTABLE_SCOPES`.
+
 ## Scopes and permission bitmasks
 
 Warmbly expresses permissions both as readable scope strings (such as
@@ -176,7 +207,13 @@ write_unibox       bulk_contacts     bulk_campaigns    realtime_subscribe
 webhooks           api_keys          send_campaigns    read_templates
 write_templates    read_crm          write_crm         read_audit_logs
 integrations       warmup_routing    ai_agent          ai_research
+connect_emails     manage_reports    import_tools      read_store
+manage_store       read_social       manage_social
 ```
+
+Agency API keys (`wmagency_`) also recognize `agency_read`,
+`agency_manage_clients`, `agency_read_usage`, `agency_transfer_ai` and
+`agency_migrate`; a workspace key or OAuth app never holds them.
 
 Three presets are exported for the common cases, matching the ones the
 dashboard offers:
@@ -185,9 +222,12 @@ dashboard offers:
 from warmbly import ALL_SCOPES, READ_ONLY_SCOPES, FULL_ACCESS_SCOPES, SCOPES
 
 READ_ONLY_SCOPES    # every read_* scope and nothing else
-FULL_ACCESS_SCOPES  # every scope (same as ALL_SCOPES)
+FULL_ACCESS_SCOPES  # every workspace scope except connect_emails, granted by hand
+ALL_SCOPES          # every workspace scope, connect_emails included
 SCOPES              # the name -> bit mapping, if you want to build your own
 ```
+
+None of the presets include the agency-only scopes.
 
 The same scope strings are used when requesting OAuth2 authorization. See the
 [OAuth2 guide](oauth.md).
