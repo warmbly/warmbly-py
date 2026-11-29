@@ -1,1 +1,0 @@
-Added `campaigns.social_accounts` and `campaigns.set_social_accounts` for the social accounts that run a campaign's social steps. `campaigns.retrieve` reports `social_account_ids` and `social_missing_handle_count`, and a single campaign's analytics carry `social` (invites, acceptance, messages, InMails, voice notes and replies, by channel).

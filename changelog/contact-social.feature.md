@@ -1,1 +1,0 @@
-Contacts carry `social`, their handle and consent basis on each social channel. `contacts.update` takes `social` (only the channels sent change, and `None` clears one), `contacts.create` accepts it per contact, and imports and exports take `social.<channel>` and `social.<channel>.consent` columns. `UniboxOverview` gains `social_unread`.
