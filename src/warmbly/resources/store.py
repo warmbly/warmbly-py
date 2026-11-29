@@ -102,10 +102,15 @@ class StoreLimits(BaseModel):
 
 
 class StoreNextBundle(BaseModel):
-    """The next monthly mailbox charge: ``amount_micros`` for ``mailboxes`` on ``charge_on``."""
+    """The next monthly charge: ``amount_micros`` on ``charge_on``.
+
+    It covers ``mailboxes`` purchased mailboxes and ``social_seats`` social
+    accounts Warmbly bills.
+    """
 
     charge_on: str | None = None
     mailboxes: int | None = None
+    social_seats: int | None = None
     amount_micros: int | None = None
 
 
@@ -145,11 +150,18 @@ class StoreStatus(BaseModel):
     plan, which buying needs. ``providers`` lists the mailbox providers that
     can be ordered now. ``registrant`` is ``None`` until one is saved, and
     ``registrant_prefill`` is a draft from the billing details meanwhile.
+    ``sales_paused`` is ``True`` while the instance operator has paused new
+    purchases (quotes, orders and domain connects answer ``503``
+    ``store_sales_paused``), and ``mailbox_orders_paused`` while new mailboxes
+    cannot be ordered (``503`` ``mailbox_orders_paused``; domains alone still
+    can). Everything already bought keeps working either way.
     """
 
     enabled: bool | None = None
     configured: bool | None = None
     reason: str | None = None
+    sales_paused: bool | None = None
+    mailbox_orders_paused: bool | None = None
     locked: bool | None = None
     can_configure: bool | None = None
     configure_url: str | None = None

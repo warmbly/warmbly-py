@@ -206,7 +206,7 @@ Each API group hangs off the client as an attribute:
 
 | | |
 | --- | --- |
-| **Sending** | `campaigns`, `emails`, `templates`, `email_images`, `generation`, `outreach`, `deliverability`, `warmup_routing`, `suppressions`, `placement`, `store` |
+| **Sending** | `campaigns`, `emails`, `templates`, `email_images`, `generation`, `outreach`, `deliverability`, `warmup_routing`, `suppressions`, `placement`, `store`, `social` |
 | **Audience** | `contacts`, `segments`, `forms`, `leads`, `migrations`, `folders`, `tags`, `categories` |
 | **Inbox & CRM** | `unibox`, `crm`, `meetings`, `automations`, `lead_sync`, `salesforce`, `apollo` |
 | **Insight** | `analytics`, `reports`, `advisor`, `audit_logs`, `tasks` |
@@ -221,6 +221,18 @@ want, and call them by name.
 ```python
 tools = [t.to_dict() for t in client.ai_tools.list(format="openai")]
 result = client.ai_tools.call("list_campaigns", arguments={"status": "active"})
+```
+
+`client.social` runs LinkedIn, Instagram, WhatsApp, Telegram and Facebook
+accounts: connect them, answer their conversations, and search LinkedIn for
+leads to add to contacts. It needs the `READ_SOCIAL` and `MANAGE_SOCIAL`
+permissions.
+
+```python
+query = client.social.parse_url(url=linkedin_search_url).query or {}
+page = client.social.search(query=query, limit=25)
+keys = [hit.key for hit in page.data if hit.key and hit.warmbly and hit.warmbly.outreach == "none"]
+client.social.import_leads(query=query, keys=keys, campaign_ids=[campaign_id])
 ```
 
 The clients cover what an API key or OAuth token can reach. Routes that need a

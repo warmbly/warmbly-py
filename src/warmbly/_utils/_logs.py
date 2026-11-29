@@ -42,6 +42,8 @@ _SENSITIVE_FIELDS = frozenset(
         "access_token",
         "secret",
         "password",
+        "two_factor_password",
+        "cookies",
         "api_key",
         "signing_key",
         "auth_token",

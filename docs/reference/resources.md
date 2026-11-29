@@ -77,6 +77,14 @@ and follow orders until the mailboxes connect.
 
 ::: warmbly.resources.store.Store
 
+## Social
+
+Connect LinkedIn, Instagram, WhatsApp, Telegram and Facebook accounts, read and
+answer their conversations, upload voice notes for campaign steps, and search
+LinkedIn for leads to import into contacts.
+
+::: warmbly.resources.social.Social
+
 ## Leads
 
 ::: warmbly.resources.leads.Leads

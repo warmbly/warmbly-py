@@ -66,6 +66,7 @@ from .resources import (
     AsyncReports,
     AsyncSalesforce,
     AsyncSegments,
+    AsyncSocial,
     AsyncStore,
     AsyncSuppressions,
     AsyncTags,
@@ -101,6 +102,7 @@ from .resources import (
     Reports,
     Salesforce,
     Segments,
+    Social,
     Store,
     Suppressions,
     Tags,
@@ -332,6 +334,10 @@ class Warmbly(SyncAPIClient):
         return Store(self)
 
     @cached_property
+    def social(self) -> Social:
+        return Social(self)
+
+    @cached_property
     def migrations(self) -> Migrations:
         return Migrations(self)
 
@@ -532,6 +538,10 @@ class AsyncWarmbly(AsyncAPIClient):
     @cached_property
     def store(self) -> AsyncStore:
         return AsyncStore(self)
+
+    @cached_property
+    def social(self) -> AsyncSocial:
+        return AsyncSocial(self)
 
     @cached_property
     def migrations(self) -> AsyncMigrations:

@@ -42,6 +42,7 @@ from .plans import AsyncPlans, Plans
 from .reports import AsyncReports, Reports
 from .salesforce import AsyncSalesforce, Salesforce
 from .segments import AsyncSegments, Segments
+from .social import AsyncSocial, Social
 from .store import AsyncStore, Store
 from .suppressions import AsyncSuppressions, Suppressions
 from .tasks import AsyncTasks, Tasks
@@ -98,6 +99,7 @@ __all__ = [
     "AsyncReports",
     "AsyncSalesforce",
     "AsyncSegments",
+    "AsyncSocial",
     "AsyncStore",
     "AsyncSuppressions",
     "AsyncTags",
@@ -134,6 +136,7 @@ __all__ = [
     "Reports",
     "Salesforce",
     "Segments",
+    "Social",
     "Store",
     "Suppressions",
     "Tags",

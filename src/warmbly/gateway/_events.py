@@ -142,6 +142,28 @@ class GatewayEvent:
     #: ``email_account_id`` and ``connect_state``. Needs ``manage_emails``.
     STORE_MAILBOX_UPDATED = "STORE_MAILBOX_UPDATED"
 
+    # Social accounts. Each carries ``org_id`` and, as they apply,
+    # ``channel``, ``account_id``, ``session_id``, ``conversation_id``,
+    # ``import_id``, ``campaign_id``, ``contact_id``, ``action_type``,
+    # ``status`` and ``direction``; refetch through ``client.social``.
+    #: A social account changed. Needs ``manage_emails``.
+    SOCIAL_ACCOUNT_UPDATED = "SOCIAL_ACCOUNT_UPDATED"
+    #: A connect session moved (``session_id``, ``status``). Needs
+    #: ``manage_emails``.
+    SOCIAL_CONNECTION_UPDATED = "SOCIAL_CONNECTION_UPDATED"
+    #: A social conversation gained a message (``conversation_id``,
+    #: ``direction``). Needs ``access_unibox``.
+    SOCIAL_MESSAGE = "SOCIAL_MESSAGE"
+    #: A linked GraphKit workspace changed. Needs ``manage_emails``.
+    SOCIAL_LINK_UPDATED = "SOCIAL_LINK_UPDATED"
+    #: A LinkedIn import that finds work emails moved (``import_id``,
+    #: ``status``: ``queued``, ``running``, ``done``, ``failed``). Needs
+    #: ``view_contacts``.
+    SOCIAL_IMPORT_UPDATED = "SOCIAL_IMPORT_UPDATED"
+    #: A campaign's social step changed state (``campaign_id``,
+    #: ``contact_id``, ``action_type``, ``status``). Needs ``view_campaigns``.
+    SOCIAL_ACTION_UPDATED = "SOCIAL_ACTION_UPDATED"
+
     # Bulk-operation events.
     BULK_STARTED = "BULK_STARTED"
     BULK_PROGRESS = "BULK_PROGRESS"
@@ -203,6 +225,12 @@ EVENT_PERMISSIONS: dict[str, str] = {
     GatewayEvent.STORE_ORDER_UPDATED: "manage_emails",
     GatewayEvent.STORE_DOMAIN_UPDATED: "manage_emails",
     GatewayEvent.STORE_MAILBOX_UPDATED: "manage_emails",
+    GatewayEvent.SOCIAL_ACCOUNT_UPDATED: "manage_emails",
+    GatewayEvent.SOCIAL_CONNECTION_UPDATED: "manage_emails",
+    GatewayEvent.SOCIAL_LINK_UPDATED: "manage_emails",
+    GatewayEvent.SOCIAL_MESSAGE: "access_unibox",
+    GatewayEvent.SOCIAL_IMPORT_UPDATED: "view_contacts",
+    GatewayEvent.SOCIAL_ACTION_UPDATED: "view_campaigns",
 }
 
 _INTENT_SEPARATORS = re.compile(r"[.:\s-]+")

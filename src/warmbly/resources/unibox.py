@@ -118,7 +118,9 @@ class UniboxOverview(BaseModel):
     person wrote in; they are left out of the other counts, so ``unread``,
     ``today``, ``week``, the inbox folder and the mailbox and tag entries do
     not include them. ``drafts`` counts each visible thread once across
-    mailbox drafts and pending agent drafts.
+    mailbox drafts and pending agent drafts. ``social_unread`` counts social
+    conversations with unread messages; it is ``None`` without the social
+    add-on or for a credential without ``READ_SOCIAL``.
     """
 
     total: int | None = None
@@ -133,6 +135,7 @@ class UniboxOverview(BaseModel):
     drafts: int | None = None
     scheduled_pending: int | None = None
     scheduled_pending_max: int | None = None
+    social_unread: int | None = None
     folders: Sequence[dict[str, Any]] = []
     mailboxes: Sequence[dict[str, Any]] = []
     tags: Sequence[dict[str, Any]] = []

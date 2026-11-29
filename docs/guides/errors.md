@@ -173,6 +173,12 @@ a fresh quote at `exc.body["details"]["quote"]`, and its
 `exc.body["setup_url"]`. `contact_invalid` (400) names the refused registrant
 fields in `exc.body["details"]["fields"]`.
 
+The social routes do the same: `social_accept_required` (409) puts what the
+connection would cost at `exc.body["details"]["quote"]`,
+`social_checkout_required` (402) puts the linked GraphKit workspace's billing
+page at `exc.body["details"]["url"]`, and `social_invalid_request` (400) for a
+limit above its ceiling names the fields in `exc.body["details"]["fields"]`.
+
 The backend error envelope looks like `{"error", "message", "code",
 "request_id"}`; `.message` and `.code` are pulled from it automatically, and
 `.request_id` comes from the response header.

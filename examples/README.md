@@ -33,6 +33,7 @@ python examples/quickstart.py
 | [`webhooks.py`](./webhooks.py) | Verify inbound webhook signatures and manage endpoints |
 | [`client_reports.py`](./client_reports.py) | Share results with a client: a report, a public link, a schedule |
 | [`store.py`](./store.py) | Buy a domain and mailboxes: search, quote, order, follow progress |
+| [`social.py`](./social.py) | Search LinkedIn for leads, import them into a campaign, answer a social conversation |
 | [`agency.py`](./agency.py) | Agency API keys: clients, usage, and acting inside a client workspace |
 
 > These call the real API. Run them against a test organization, and note that

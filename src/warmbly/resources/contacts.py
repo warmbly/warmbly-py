@@ -47,6 +47,7 @@ __all__ = [
     "ContactSearchPage",
     "ContactSegment",
     "ContactSentEmail",
+    "ContactSocialIdentity",
     "ContactTimelineEntry",
     "ContactVerificationOverview",
     "ContactVerificationRequested",
@@ -91,6 +92,19 @@ class LeadHold(BaseModel):
     source: str | None = None
 
 
+class ContactSocialIdentity(BaseModel):
+    """A contact's handle on one social channel.
+
+    ``consent_basis`` is ``opt_in``, ``existing_conversation``,
+    ``imported_with_consent`` or (Facebook only) ``friend``, and
+    ``consent_recorded_at`` is when it was set.
+    """
+
+    handle: str | None = None
+    consent_basis: str | None = None
+    consent_recorded_at: str | None = None
+
+
 class Contact(BaseModel):
     """A contact (lead).
 
@@ -105,7 +119,9 @@ class Contact(BaseModel):
     waits to run. ``mail_host`` is who hosts the inbox, read from the domain's
     MX (empty until the backend sweep has run), and ``esp_provider`` is its
     family. ``outreach`` is the contact's engagement across every campaign and
-    is present on contact-search rows only.
+    is present on contact-search rows only. ``social`` holds the contact's
+    handle on each social channel that has one (``linkedin``, ``instagram``,
+    ``whatsapp``, ``telegram``, ``facebook``).
     """
 
     id: str
@@ -115,6 +131,7 @@ class Contact(BaseModel):
     company: str | None = None
     phone: str | None = None
     custom_fields: dict[str, str] = {}
+    social: dict[str, ContactSocialIdentity] = {}
     subscribed: bool | None = None
     campaigns: Sequence[dict[str, Any]] = []
     categories: Sequence[dict[str, Any]] = []
@@ -632,6 +649,7 @@ def _update_body(
     company: NotGivenOr[str],
     phone: NotGivenOr[str],
     custom_fields: NotGivenOr[Mapping[str, str]],
+    social: NotGivenOr[Mapping[str, Mapping[str, Any] | None]],
     subscribed: NotGivenOr[bool],
     campaigns: NotGivenOr[Sequence[str]],
     categories: NotGivenOr[Sequence[str]],
@@ -646,6 +664,14 @@ def _update_body(
             "company": company,
             "phone": phone,
             "custom_fields": custom_fields,
+            "social": (
+                social
+                if isinstance(social, NotGiven)
+                else {
+                    channel: None if identity is None else dict(identity)
+                    for channel, identity in social.items()
+                }
+            ),
             "subscribed": subscribed,
             "campaigns": campaigns,
             "categories": categories,
@@ -709,9 +735,11 @@ class Contacts(SyncAPIResource):
         Args:
             contacts: One mapping per contact (``first_name``, ``last_name``,
                 ``email``, ``company``, ``phone``, ``campaigns``,
-                ``categories``, ``segments``, ``custom_fields``,
+                ``categories``, ``segments``, ``custom_fields``, ``social``,
                 ``subscribed``, ``verification_status``,
-                ``verification_provider``).
+                ``verification_provider``). ``social`` maps a channel
+                (``linkedin``, ``instagram``, ``whatsapp``, ``telegram``,
+                ``facebook``) to ``{"handle": ..., "consent_basis": ...}``.
 
         Note:
             ``segments`` joins the contact to those segments as an *include*
@@ -931,6 +959,7 @@ class Contacts(SyncAPIResource):
         company: NotGivenOr[str] = NOT_GIVEN,
         phone: NotGivenOr[str] = NOT_GIVEN,
         custom_fields: NotGivenOr[Mapping[str, str]] = NOT_GIVEN,
+        social: NotGivenOr[Mapping[str, Mapping[str, Any] | None]] = NOT_GIVEN,
         subscribed: NotGivenOr[bool] = NOT_GIVEN,
         campaigns: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         categories: NotGivenOr[Sequence[str]] = NOT_GIVEN,
@@ -944,6 +973,11 @@ class Contacts(SyncAPIResource):
             email: Replace the contact's address. It is the contact's
                 identity, so changing it drops the verification verdict and
                 the delivery evidence that belonged to the old mailbox.
+            social: Handles by channel, each ``{"handle": ...,
+                "consent_basis": ...}``. Only the channels sent change;
+                ``None`` for a channel clears its handle and consent basis. A
+                handle that does not fit its channel answers ``400``
+                ``invalid_social_handle``.
             campaigns: Replacement campaign membership. Omit to leave as-is.
             categories: Replacement category set. Omit to leave as-is.
             add_categories: Diff-style add; ignored when *categories* is set.
@@ -960,6 +994,7 @@ class Contacts(SyncAPIResource):
                 company=company,
                 phone=phone,
                 custom_fields=custom_fields,
+                social=social,
                 subscribed=subscribed,
                 campaigns=campaigns,
                 categories=categories,
@@ -1171,7 +1206,9 @@ class Contacts(SyncAPIResource):
                 ``custom_key`` and ``verification_provider``). ``target`` is
                 ``ignore``, ``email``, ``first_name``, ``last_name``,
                 ``company``, ``phone``, ``subscribed``, ``categories``,
-                ``verification_status`` or ``custom``.
+                ``verification_status``, ``custom``, ``social.<channel>``
+                (a handle, for example ``social.linkedin``) or
+                ``social.<channel>.consent`` (its consent basis).
             dedup: ``skip``, ``update`` or ``create_duplicate``.
             has_header: Whether the first row is a header.
             category_ids: Categories to assign.
@@ -1630,6 +1667,8 @@ class Contacts(SyncAPIResource):
             contact_ids: Explicit ids, for a selection export.
             filters: A search filter body, for a filtered export.
             fields: The columns to include; defaults to every core field.
+                ``social.<channel>`` and ``social.<channel>.consent`` export
+                a social handle and its consent basis.
             filename: A suggested download filename.
 
         Returns:
@@ -1671,9 +1710,11 @@ class AsyncContacts(AsyncAPIResource):
         Args:
             contacts: One mapping per contact (``first_name``, ``last_name``,
                 ``email``, ``company``, ``phone``, ``campaigns``,
-                ``categories``, ``segments``, ``custom_fields``,
+                ``categories``, ``segments``, ``custom_fields``, ``social``,
                 ``subscribed``, ``verification_status``,
-                ``verification_provider``).
+                ``verification_provider``). ``social`` maps a channel
+                (``linkedin``, ``instagram``, ``whatsapp``, ``telegram``,
+                ``facebook``) to ``{"handle": ..., "consent_basis": ...}``.
 
         Note:
             ``segments`` joins the contact to those segments as an *include*
@@ -1893,6 +1934,7 @@ class AsyncContacts(AsyncAPIResource):
         company: NotGivenOr[str] = NOT_GIVEN,
         phone: NotGivenOr[str] = NOT_GIVEN,
         custom_fields: NotGivenOr[Mapping[str, str]] = NOT_GIVEN,
+        social: NotGivenOr[Mapping[str, Mapping[str, Any] | None]] = NOT_GIVEN,
         subscribed: NotGivenOr[bool] = NOT_GIVEN,
         campaigns: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         categories: NotGivenOr[Sequence[str]] = NOT_GIVEN,
@@ -1906,6 +1948,11 @@ class AsyncContacts(AsyncAPIResource):
             email: Replace the contact's address. It is the contact's
                 identity, so changing it drops the verification verdict and
                 the delivery evidence that belonged to the old mailbox.
+            social: Handles by channel, each ``{"handle": ...,
+                "consent_basis": ...}``. Only the channels sent change;
+                ``None`` for a channel clears its handle and consent basis. A
+                handle that does not fit its channel answers ``400``
+                ``invalid_social_handle``.
             campaigns: Replacement campaign membership. Omit to leave as-is.
             categories: Replacement category set. Omit to leave as-is.
             add_categories: Diff-style add; ignored when *categories* is set.
@@ -1922,6 +1969,7 @@ class AsyncContacts(AsyncAPIResource):
                 company=company,
                 phone=phone,
                 custom_fields=custom_fields,
+                social=social,
                 subscribed=subscribed,
                 campaigns=campaigns,
                 categories=categories,
@@ -2133,7 +2181,9 @@ class AsyncContacts(AsyncAPIResource):
                 ``custom_key`` and ``verification_provider``). ``target`` is
                 ``ignore``, ``email``, ``first_name``, ``last_name``,
                 ``company``, ``phone``, ``subscribed``, ``categories``,
-                ``verification_status`` or ``custom``.
+                ``verification_status``, ``custom``, ``social.<channel>``
+                (a handle, for example ``social.linkedin``) or
+                ``social.<channel>.consent`` (its consent basis).
             dedup: ``skip``, ``update`` or ``create_duplicate``.
             has_header: Whether the first row is a header.
             category_ids: Categories to assign.
@@ -2592,6 +2642,8 @@ class AsyncContacts(AsyncAPIResource):
             contact_ids: Explicit ids, for a selection export.
             filters: A search filter body, for a filtered export.
             fields: The columns to include; defaults to every core field.
+                ``social.<channel>`` and ``social.<channel>.consent`` export
+                a social handle and its consent basis.
             filename: A suggested download filename.
 
         Returns:

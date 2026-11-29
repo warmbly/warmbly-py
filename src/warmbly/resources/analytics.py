@@ -19,6 +19,7 @@ from .._pagination import AsyncPaginator, SyncCursorPage
 from .._resource import AsyncAPIResource, SyncAPIResource
 from .._types import NOT_GIVEN, NotGivenOr, RequestOptions
 from .._utils import drop_not_given
+from .social import SocialCampaignStats
 
 __all__ = [
     "Analytics",
@@ -51,6 +52,9 @@ class AnalyticsResult(BaseModel):
         totals: Aggregate metrics for the window, if provided.
         series: Time-bucketed data points, if provided.
         data: A generic data array some endpoints return.
+        social: On a single campaign's report, its social steps over all
+            time; ``None`` when it ran none or the credential lacks
+            ``READ_SOCIAL``.
     """
 
     from_: str | None = Field(default=None, alias="from")
@@ -58,6 +62,7 @@ class AnalyticsResult(BaseModel):
     interval: str | None = None
     totals: dict[str, Any] | None = None
     series: Sequence[dict[str, Any]] | None = None
+    social: SocialCampaignStats | None = None
     data: Sequence[dict[str, Any]] | None = None
 
 

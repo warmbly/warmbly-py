@@ -98,8 +98,8 @@ def test_all_scopes_grants_every_workspace_scope() -> None:
 
 
 def test_scope_bit_counts() -> None:
-    assert len(SCOPES) == 34
-    assert bin(ALL_SCOPES).count("1") == 29
+    assert len(SCOPES) == 36
+    assert bin(ALL_SCOPES).count("1") == 31
     assert mask_to_scopes(AGENCY_SCOPES) == [
         "agency_read",
         "agency_manage_clients",
@@ -111,17 +111,28 @@ def test_scope_bit_counts() -> None:
     assert SCOPES["agency_migrate"] == 1 << 31
     assert SCOPES["read_store"] == 4294967296
     assert SCOPES["manage_store"] == 8589934592
+    assert SCOPES["read_social"] == 17179869184
+    assert SCOPES["manage_social"] == 34359738368
 
 
 def test_store_scopes_match_the_server_masks() -> None:
     # The server documents these values in docs/api/permissions.
-    assert READ_ONLY_SCOPES == 4295655455
-    assert FULL_ACCESS_SCOPES == 14008975359
-    assert ALL_SCOPES == 14025752575
-    assert AGENCY_KEY_WORKSPACE_SCOPES == 14008965119
+    assert READ_ONLY_SCOPES == 21475524639
+    assert FULL_ACCESS_SCOPES == 65548582911
+    assert ALL_SCOPES == 65565360127
+    assert AGENCY_KEY_WORKSPACE_SCOPES == 65548572671
     assert APP_GRANTABLE_SCOPES & SCOPES["manage_store"]
     assert ROLE_PERMISSIONS["read_store"] == ("manage_emails",)
     assert ROLE_PERMISSIONS["manage_store"] == ("manage_emails",)
+
+
+def test_social_scopes_match_the_server_masks() -> None:
+    assert READ_ONLY_SCOPES & SCOPES["read_social"]
+    assert not READ_ONLY_SCOPES & SCOPES["manage_social"]
+    assert FULL_ACCESS_SCOPES & SCOPES["manage_social"]
+    assert APP_GRANTABLE_SCOPES & SCOPES["manage_social"]
+    assert ROLE_PERMISSIONS["read_social"] == ("manage_emails",)
+    assert ROLE_PERMISSIONS["manage_social"] == ("manage_emails",)
 
 
 def test_presets_match_the_server() -> None:

@@ -1,0 +1,1 @@
+`StoreStatus` reports `sales_paused` and `mailbox_orders_paused`, the next bundle charge counts `social_seats`, and `ErrorCode` gains `store_sales_paused` and `mailbox_orders_paused`, the `503`s a quote or order gets while purchases or new mailboxes are paused.

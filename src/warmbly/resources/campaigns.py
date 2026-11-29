@@ -73,6 +73,7 @@ __all__ = [
     "CampaignSendWindow",
     "CampaignSender",
     "CampaignSenders",
+    "CampaignSocialAccounts",
     "CampaignStep",
     "CampaignStepDeleted",
     "CampaignStepIssue",
@@ -120,6 +121,12 @@ class Campaign(BaseModel):
     contact's first email back that long after they enter the campaign.
     ``review_leads`` holds each new lead until a member approves its first
     email; change it with :meth:`Campaigns.set_review`.
+
+    :meth:`Campaigns.retrieve` also reports ``social_account_ids``, the social
+    accounts that run the campaign's social steps, and
+    ``social_missing_handle_count``, how many of its leads lack a handle those
+    steps need. Both are ``None`` on list rows and on an instance without the
+    social add-on.
     """
 
     id: str
@@ -190,6 +197,8 @@ class Campaign(BaseModel):
     last_status_change_at: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
+    social_account_ids: Sequence[str] | None = None
+    social_missing_handle_count: int | None = None
 
 
 class CampaignDeleted(BaseModel):
@@ -531,6 +540,12 @@ class CampaignSegments(BaseModel):
 
     data: Sequence[CampaignSegmentLink] = []
     added: int | None = None
+
+
+class CampaignSocialAccounts(BaseModel):
+    """The social accounts that run a campaign's social steps."""
+
+    account_ids: Sequence[str] = []
 
 
 class CampaignForms(BaseModel):
@@ -2192,6 +2207,45 @@ class Campaigns(SyncAPIResource):
             options=options,
         )
 
+    def social_accounts(
+        self, campaign_id: str, *, options: RequestOptions | None = None
+    ) -> CampaignSocialAccounts:
+        """List the social accounts that run a campaign's social steps.
+
+        Requires the ``READ_CAMPAIGNS`` API permission.
+        """
+        return self._get(
+            f"/campaigns/{campaign_id}/social-accounts",
+            cast_to=CampaignSocialAccounts,
+            options=options,
+        )
+
+    def set_social_accounts(
+        self,
+        campaign_id: str,
+        *,
+        account_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> CampaignSocialAccounts:
+        """Replace the social accounts that run a campaign's social steps.
+
+        This is the desired final set, so a retry is safe; pass ``[]`` to
+        remove every social account. A campaign with social steps on a channel
+        none of these accounts is on cannot start (``social_accounts_required``).
+
+        Requires the ``WRITE_CAMPAIGNS`` and ``MANAGE_SOCIAL`` API permissions.
+
+        Args:
+            campaign_id: The campaign id.
+            account_ids: Social account ids from ``client.social.list_accounts``.
+        """
+        return self._put(
+            f"/campaigns/{campaign_id}/social-accounts",
+            cast_to=CampaignSocialAccounts,
+            body={"account_ids": list(account_ids)},
+            options=options,
+        )
+
     def list_forms(
         self, campaign_id: str, *, options: RequestOptions | None = None
     ) -> CampaignForms:
@@ -3830,6 +3884,45 @@ class AsyncCampaigns(AsyncAPIResource):
             f"/campaigns/{campaign_id}/segments",
             cast_to=CampaignSegments,
             body={"segment_ids": list(segment_ids)},
+            options=options,
+        )
+
+    async def social_accounts(
+        self, campaign_id: str, *, options: RequestOptions | None = None
+    ) -> CampaignSocialAccounts:
+        """List the social accounts that run a campaign's social steps.
+
+        Requires the ``READ_CAMPAIGNS`` API permission.
+        """
+        return await self._get(
+            f"/campaigns/{campaign_id}/social-accounts",
+            cast_to=CampaignSocialAccounts,
+            options=options,
+        )
+
+    async def set_social_accounts(
+        self,
+        campaign_id: str,
+        *,
+        account_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> CampaignSocialAccounts:
+        """Replace the social accounts that run a campaign's social steps.
+
+        This is the desired final set, so a retry is safe; pass ``[]`` to
+        remove every social account. A campaign with social steps on a channel
+        none of these accounts is on cannot start (``social_accounts_required``).
+
+        Requires the ``WRITE_CAMPAIGNS`` and ``MANAGE_SOCIAL`` API permissions.
+
+        Args:
+            campaign_id: The campaign id.
+            account_ids: Social account ids from ``client.social.list_accounts``.
+        """
+        return await self._put(
+            f"/campaigns/{campaign_id}/social-accounts",
+            cast_to=CampaignSocialAccounts,
+            body={"account_ids": list(account_ids)},
             options=options,
         )
 

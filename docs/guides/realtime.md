@@ -188,6 +188,16 @@ fair-use hold on it.
 `status` only, so refetch the order, domain or mailbox with `client.store`. They
 need `manage_emails`, and `intents=["STORE"]` selects all three.
 
+The `SOCIAL_*` events follow [social accounts](../reference/resources.md#social).
+`SOCIAL_ACCOUNT_UPDATED`, `SOCIAL_CONNECTION_UPDATED` and `SOCIAL_LINK_UPDATED`
+cover accounts, connect sessions and a linked GraphKit workspace, and need
+`manage_emails`. `SOCIAL_MESSAGE` says a social conversation gained a message
+and needs `access_unibox`. `SOCIAL_IMPORT_UPDATED` follows a LinkedIn import
+that finds work emails and needs `view_contacts`, and `SOCIAL_ACTION_UPDATED`
+says a campaign's social step changed state and needs `view_campaigns`. Each
+carries ids and `status` (plus `channel` where it applies), so refetch through
+`client.social`; `intents=["SOCIAL"]` selects all six.
+
 ### `wait_for`: await a single event
 
 Instead of a long-lived handler, you can suspend until the next matching event
