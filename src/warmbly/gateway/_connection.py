@@ -29,6 +29,7 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketExce
 
 from .._exceptions import GatewayError
 from .._utils import logger
+from .._utils._logs import RedactingLoggerAdapter
 from ._channel import Channel, PendingReplies
 from ._events import EventDispatcher, Handler
 from ._phoenix import (
@@ -73,6 +74,8 @@ _HEARTBEAT_INTERVAL = 25.0
 _SERVER_TIMEOUT = 60.0
 _OPEN_TIMEOUT = 60.0
 _MAX_FRAME_SIZE = 2**20
+# The WebSocket library logs handshake headers and paths; keep credentials out.
+_HANDSHAKE_LOGGER = RedactingLoggerAdapter(logger, {})
 
 # Reconnect backoff.
 _BACKOFF_INITIAL = 0.5
@@ -332,7 +335,7 @@ class AsyncGatewayClient:
                 user_agent_header="warmbly-py",
                 open_timeout=_OPEN_TIMEOUT,
                 max_size=_MAX_FRAME_SIZE,
-                logger=logger,
+                logger=_HANDSHAKE_LOGGER,
             )
         except InvalidStatus as exc:
             raise self._refusal(exc) from exc

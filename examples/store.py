@@ -55,7 +55,6 @@ def main() -> None:
         raise SystemExit("the quote has no total; not ordering")
     due_now = quote.due_now_micros
 
-
     for line in quote.lines:
         print(f"  {line.type} {line.domain}: {money(line.amount_micros)}")
     print(f"due now: {money(due_now)}")

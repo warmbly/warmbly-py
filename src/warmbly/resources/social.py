@@ -32,7 +32,7 @@ route answers ``503`` ``social_unavailable``.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from pydantic import Field
 
@@ -778,6 +778,13 @@ def _list(value: NotGivenOr[Sequence[str]]) -> NotGivenOr[list[str]]:
     return value if isinstance(value, NotGiven) else list(value)
 
 
+def _send_once(options: RequestOptions | None) -> RequestOptions:
+    """Options that never resend: the server keeps no copy to answer a repeat with."""
+    merged = cast(RequestOptions, dict(options or {}))
+    merged.setdefault("max_retries", 0)
+    return merged
+
+
 def _connection_body(
     *,
     channel: NotGivenOr[str],
@@ -1118,7 +1125,10 @@ class Social(SyncAPIResource):
 
         Send only the fields *method* uses; any other is refused. The
         credentials go to GraphKit once and are never stored, so the server
-        keeps no copy of the request and ignores the idempotency key here. A
+        keeps no copy of the request and ignores the idempotency key here.
+        For the same reason the SDK does not resend it after a timeout or a
+        ``5xx``; read the session with :meth:`retrieve_connection` before
+        trying again (or pass ``options={"max_retries": n}`` to opt in). A
         refused sign-in answers ``422`` ``social_sign_in_failed`` (at most 5
         attempts per session), and too many refusals in a day ``429``
         ``social_too_many_sign_ins``.
@@ -1145,7 +1155,7 @@ class Social(SyncAPIResource):
                 recruiter=recruiter,
                 country=country,
             ),
-            options=options,
+            options=_send_once(options),
         )
 
     def answer_checkpoint(
@@ -1161,8 +1171,8 @@ class Social(SyncAPIResource):
     ) -> SocialConnectSession:
         """Answer the check a sign-in stopped at.
 
-        Like :meth:`sign_in`, the answer is not stored and the idempotency key
-        is ignored. Requires the ``MANAGE_SOCIAL`` API permission and the
+        Like :meth:`sign_in`, the answer is not stored, the idempotency key
+        is ignored, and the SDK does not resend it after a failure. Requires the ``MANAGE_SOCIAL`` API permission and the
         member's ``manage_emails``.
 
         Args:
@@ -1184,7 +1194,7 @@ class Social(SyncAPIResource):
                 two_factor_password=two_factor_password,
                 secret=secret,
             ),
-            options=options,
+            options=_send_once(options),
         )
 
     def choose_method(
@@ -1987,7 +1997,10 @@ class AsyncSocial(AsyncAPIResource):
 
         Send only the fields *method* uses; any other is refused. The
         credentials go to GraphKit once and are never stored, so the server
-        keeps no copy of the request and ignores the idempotency key here. A
+        keeps no copy of the request and ignores the idempotency key here.
+        For the same reason the SDK does not resend it after a timeout or a
+        ``5xx``; read the session with :meth:`retrieve_connection` before
+        trying again (or pass ``options={"max_retries": n}`` to opt in). A
         refused sign-in answers ``422`` ``social_sign_in_failed`` (at most 5
         attempts per session), and too many refusals in a day ``429``
         ``social_too_many_sign_ins``.
@@ -2014,7 +2027,7 @@ class AsyncSocial(AsyncAPIResource):
                 recruiter=recruiter,
                 country=country,
             ),
-            options=options,
+            options=_send_once(options),
         )
 
     async def answer_checkpoint(
@@ -2030,8 +2043,8 @@ class AsyncSocial(AsyncAPIResource):
     ) -> SocialConnectSession:
         """Answer the check a sign-in stopped at.
 
-        Like :meth:`sign_in`, the answer is not stored and the idempotency key
-        is ignored. Requires the ``MANAGE_SOCIAL`` API permission and the
+        Like :meth:`sign_in`, the answer is not stored, the idempotency key
+        is ignored, and the SDK does not resend it after a failure. Requires the ``MANAGE_SOCIAL`` API permission and the
         member's ``manage_emails``.
 
         Args:
@@ -2053,7 +2066,7 @@ class AsyncSocial(AsyncAPIResource):
                 two_factor_password=two_factor_password,
                 secret=secret,
             ),
-            options=options,
+            options=_send_once(options),
         )
 
     async def choose_method(

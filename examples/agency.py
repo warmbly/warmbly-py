@@ -19,7 +19,9 @@ def main() -> None:
 
     (agency,) = client.agency.list().data
     usage = client.agency.usage(agency.id)
-    print(f"{agency.name}: {usage.total} sends this period, {usage.days_left} days left")
+    print(
+        f"{agency.name}: {usage.total} sends this period, {usage.days_left} days left"
+    )
 
     for workspace in client.agency.list_clients(agency.id):
         print(workspace.organization_id, workspace.name, workspace.monthly_send_limit)

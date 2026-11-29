@@ -49,15 +49,25 @@ def main(campaign_id: str) -> None:
             break
         after = result.next
 
+    # Approve only leads whose emails render in full: no empty fields, no
+    # template errors, and every AI block written. A lead that entered review
+    # after the last AI pass has unwritten blocks, so it stays held.
     ready: list[str] = []
+    first_emails = None
     for lead in campaigns.list_review_leads(campaign_id, status="waiting"):
         if lead.missing:
             continue
+        emails = campaigns.lead_emails(campaign_id, lead.contact_id)
+        unsent = [step for step in emails.steps if not step.sent]
+        if any(step.missing or step.errors for step in unsent):
+            continue
+        if not all(block.written for step in unsent for block in step.ai_blocks):
+            continue
         ready.append(lead.contact_id)
+        first_emails = first_emails or emails
 
-    if ready:
-        emails = campaigns.lead_emails(campaign_id, ready[0])
-        first = emails.steps[0]
+    if first_emails is not None and first_emails.steps:
+        first = first_emails.steps[0]
         campaigns.personalize_lead_email(
             campaign_id,
             ready[0],
@@ -65,6 +75,7 @@ def main(campaign_id: str) -> None:
             subject=first.subject or "",
             body_html=(first.body_html or "") + "<p>P.S. Loved your last post.</p>",
         )
+    if ready:
         approved = campaigns.approve_review_leads(campaign_id, contact_ids=ready)
         print(f"approved {approved.released} leads")
 

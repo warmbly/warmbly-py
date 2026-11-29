@@ -1677,3 +1677,58 @@ def test_sign_in_secrets_stay_out_of_logs_and_repr() -> None:
     assert cp.pairing_code == "ABCD-1234"
     assert "ABCD-1234" not in repr(cp)
     assert "2@x" not in repr(cp)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda s: s.sign_in(SESSION, method="qr"),
+        lambda s: s.answer_checkpoint(SESSION, code="1"),
+    ],
+    ids=["sign_in", "answer_checkpoint"],
+)
+@respx.mock
+def test_sign_in_is_never_resent(call: Callable[[Any], Any]) -> None:
+    from warmbly._exceptions import InternalServerError
+
+    route = respx.post(url__regex=rf"{BASE_URL}/social/connections/.*").mock(
+        return_value=httpx.Response(503, json={"code": "social_unavailable"})
+    )
+    c = Warmbly(api_key="wmbly_test", base_url=BASE_URL, max_retries=2)
+    try:
+        with pytest.raises(InternalServerError):
+            call(c.social)
+        assert route.call_count == 1
+    finally:
+        c.close()
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_sign_in_is_never_resent_async() -> None:
+    from warmbly._exceptions import InternalServerError
+
+    route = respx.post(f"{BASE_URL}/social/connections/{SESSION}/answer").mock(
+        return_value=httpx.Response(502)
+    )
+    async with AsyncWarmbly(
+        api_key="wmbly_test", base_url=BASE_URL, max_retries=2
+    ) as c:
+        with pytest.raises(InternalServerError):
+            await c.social.answer_checkpoint(SESSION, code="1")
+    assert route.call_count == 1
+
+
+@respx.mock
+def test_sign_in_retries_when_the_caller_opts_in() -> None:
+    route = respx.post(f"{BASE_URL}/social/connections/{SESSION}/sign-in").mock(
+        side_effect=[httpx.Response(502), httpx.Response(200, json=_session())]
+    )
+    c = Warmbly(api_key="wmbly_test", base_url=BASE_URL, max_retries=0)
+    try:
+        c._retry_delay = lambda attempt, headers: 0  # type: ignore[method-assign]
+        s = c.social.sign_in(SESSION, method="qr", options={"max_retries": 1})
+        _assert_session(s)
+        assert route.call_count == 2
+    finally:
+        c.close()

@@ -42,8 +42,16 @@ def main() -> None:
     if result.search is not None and result.search.has_more:
         client.leads.search(search_id=result.search.id)
 
-    # Read the leads back, with a filter. Iterating walks every page.
-    wanted = {"has_website": True, "enrichment": ["none"]}
+    # Read this search's leads back, with a filter. Iterating walks every page.
+    # Scoping to the search keeps older leads in the workspace out of the
+    # enrichment below, which is charged.
+    if result.search is None:
+        raise SystemExit("the search was not saved, so its leads cannot be read back")
+    wanted = {
+        "search_id": result.search.id,
+        "has_website": True,
+        "enrichment": ["none"],
+    }
     # Take the top 500 without fetching the pages past them.
     leads = client.leads.query(filter=wanted, sort="score")
     ids = [lead.id for lead in islice(leads, 500)]
