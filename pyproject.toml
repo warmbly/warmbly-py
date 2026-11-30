@@ -40,7 +40,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "httpx>=0.28,<0.29",
+  "httpx>=0.28,<0.30",
   "pydantic>=2.7,<3",
   "websockets>=13",
   "typing-extensions>=4.10; python_version < '3.12'",
