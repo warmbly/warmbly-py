@@ -221,12 +221,12 @@ def test_transient_disconnect_default_message() -> None:
 
 def test_build_url_quotes_token_and_appends_vsn() -> None:
     client = AsyncGatewayClient(
-        token="wmbly/with spaces&x", base_url="wss://rt.example.com/"
+        token="jwt/with spaces&x", base_url="wss://rt.example.com/"
     )
     url = client._build_url()
     # The base_url trailing slash is stripped in __init__.
     assert url.startswith("wss://rt.example.com/socket/websocket?token=")
-    assert "wmbly%2Fwith%20spaces%26x" in url
+    assert "jwt%2Fwith%20spaces%26x" in url
     assert url.endswith("&vsn=2.0.0")
     # No raw special characters leaked from the token.
     assert "with spaces" not in url
@@ -1111,7 +1111,7 @@ async def test_open_socket_invalid_status_is_fatal(
         response = Response(403, "Forbidden", Headers())
         raise InvalidStatus(response)
 
-    monkeypatch.setattr(conn, "connect", _bad_connect)
+    monkeypatch.setattr(conn, "_SameOriginConnect", _bad_connect)
     client = AsyncGatewayClient(token="t", base_url="ws://localhost:1")
     with pytest.raises(FatalDisconnect) as info:
         await asyncio.wait_for(client._open_socket(), timeout=_TIMEOUT)
@@ -1127,7 +1127,7 @@ async def test_open_socket_oserror_is_gateway_error(
     async def _bad_connect(*args: Any, **kwargs: Any) -> Any:
         raise OSError("connection refused")
 
-    monkeypatch.setattr(conn, "connect", _bad_connect)
+    monkeypatch.setattr(conn, "_SameOriginConnect", _bad_connect)
     client = AsyncGatewayClient(token="t", base_url="ws://localhost:1")
     with pytest.raises(GatewayError) as info:
         await asyncio.wait_for(client._open_socket(), timeout=_TIMEOUT)
@@ -1143,7 +1143,7 @@ async def test_open_socket_websocket_exception_is_gateway_error(
     async def _bad_connect(*args: Any, **kwargs: Any) -> Any:
         raise WebSocketException("handshake failed")
 
-    monkeypatch.setattr(conn, "connect", _bad_connect)
+    monkeypatch.setattr(conn, "_SameOriginConnect", _bad_connect)
     client = AsyncGatewayClient(token="t", base_url="ws://localhost:1")
     with pytest.raises(GatewayError):
         await asyncio.wait_for(client._open_socket(), timeout=_TIMEOUT)
@@ -1169,7 +1169,7 @@ async def test_supervisor_retries_on_socket_open_failure(
             raise OSError("temporary failure")
         return await real_connect(*args, **kwargs)
 
-    monkeypatch.setattr(conn, "connect", _flaky_connect)
+    monkeypatch.setattr(conn, "_SameOriginConnect", _flaky_connect)
     client = _new_client(gw)
     try:
         await asyncio.wait_for(client.connect(), timeout=_TIMEOUT)

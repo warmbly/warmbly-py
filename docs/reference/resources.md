@@ -58,9 +58,40 @@ for campaign in client.campaigns.list():
 
 ::: warmbly.resources.forms.Forms
 
+## Apollo
+
+::: warmbly.resources.apollo.Apollo
+
+## Salesforce
+
+::: warmbly.resources.salesforce.Salesforce
+
 ## Suppressions
 
 ::: warmbly.resources.suppressions.Suppressions
+
+## Store
+
+Buy domains and Google Workspace or Microsoft 365 mailboxes, manage their DNS,
+and follow orders until the mailboxes connect.
+
+::: warmbly.resources.store.Store
+
+## Social
+
+Connect LinkedIn, Instagram, WhatsApp, Telegram and Facebook accounts, read and
+answer their conversations, upload voice notes for campaign steps, and search
+LinkedIn for leads to import into contacts.
+
+::: warmbly.resources.social.Social
+
+## Leads
+
+::: warmbly.resources.leads.Leads
+
+## Email images
+
+::: warmbly.resources.email_images.EmailImages
 
 ## Unibox
 
@@ -144,6 +175,22 @@ bound to three route prefixes.
 ## Audit logs
 
 ::: warmbly.resources.audit_logs.AuditLogs
+
+## Client reports
+
+::: warmbly.resources.reports.Reports
+
+## Migrations
+
+::: warmbly.resources.migrations.Migrations
+
+## Agency
+
+::: warmbly.resources.agency.Agency
+
+## Placement tests
+
+::: warmbly.resources.placement.Placement
 
 ## Plans
 

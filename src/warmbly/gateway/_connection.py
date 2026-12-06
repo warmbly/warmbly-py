@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 import random
 import sys
 import time
@@ -24,10 +25,17 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
+from websockets.exceptions import (
+    ConnectionClosed,
+    InvalidStatus,
+    SecurityError,
+    WebSocketException,
+)
+from websockets.uri import parse_uri
 
 from .._exceptions import GatewayError
 from .._utils import logger
+from .._utils._logs import RedactingLoggerAdapter
 from ._channel import Channel, PendingReplies
 from ._events import EventDispatcher, Handler
 from ._phoenix import (
@@ -72,6 +80,8 @@ _HEARTBEAT_INTERVAL = 25.0
 _SERVER_TIMEOUT = 60.0
 _OPEN_TIMEOUT = 60.0
 _MAX_FRAME_SIZE = 2**20
+# The WebSocket library logs handshake headers and paths; keep credentials out.
+_HANDSHAKE_LOGGER = RedactingLoggerAdapter(logger, {})
 
 # Reconnect backoff.
 _BACKOFF_INITIAL = 0.5
@@ -84,6 +94,10 @@ _CLOSE_INVALID_TOKEN = 4004
 _CLOSE_RATE_LIMITED = 4007
 _CLOSE_CONN_LIMIT = 4009
 _CLOSE_PERMISSION = 4010
+
+#: Handshake header carrying an API key or OAuth access token.
+_CREDENTIAL_HEADER = "X-Warmbly-Token"
+_HEADER_CREDENTIAL_PREFIXES = ("wmbly_", "wmat_")
 
 # Codes that must NOT be retried.
 _FATAL_CODES = frozenset(
@@ -104,11 +118,43 @@ def _flatten_group(
             yield exc
 
 
+class _SameOriginConnect(connect):
+    """``connect`` that never follows a handshake redirect to another origin.
+
+    websockets strips only ``Authorization``, ``Cookie`` and
+    ``Proxy-Authorization`` when it follows a redirect across origins, so the
+    ``X-Warmbly-Token`` header would travel to the new host. The gateway is
+    always reached on the configured origin, so such a redirect is refused.
+    """
+
+    def process_redirect(self, exc: Exception) -> Exception | str:
+        target = super().process_redirect(exc)
+        if isinstance(target, str):
+            here, there = parse_uri(self.uri), parse_uri(target)
+            if (here.secure, here.host, here.port) != (
+                there.secure,
+                there.host,
+                there.port,
+            ):
+                return SecurityError(
+                    f"refusing a gateway redirect to another origin: {there.host}"
+                )
+        return target
+
+
 class TransientDisconnect(GatewayError):
     """Internal signal that the connection dropped but should be retried."""
 
     def __init__(self, message: str = "Gateway connection lost.") -> None:
         super().__init__(message)
+
+
+class _RetryableRefusal(TransientDisconnect):
+    """A refused handshake (rate limit, connection cap) worth retrying."""
+
+    def __init__(self, message: str, *, retry_after: float | None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class FatalDisconnect(GatewayError):
@@ -159,8 +205,12 @@ class AsyncGatewayClient:
 
         Args:
             token: A bearer credential carrying the ``realtime_subscribe`` scope
-                (an API key, OAuth access token, or session JWT). It is sent in
-                the connect query string and is never logged.
+                (an API key, OAuth access token, or short-lived connection JWT).
+                API keys (``wmbly_``) and OAuth tokens (``wmat_``) are sent in
+                the ``X-Warmbly-Token`` handshake header, because the server
+                refuses them in the URL (close code 4003). A connection JWT goes
+                in the ``token`` query parameter, and is single use. The
+                credential is never logged.
             base_url: The gateway base URL. The ``/socket/websocket`` path and
                 version query are appended automatically.
             on_resume_failed: Optional callback invoked when the server reports a
@@ -309,19 +359,16 @@ class AsyncGatewayClient:
     async def _open_socket(self) -> None:
         url = self._build_url()
         try:
-            ws = await connect(
+            ws = await _SameOriginConnect(
                 url,
-                additional_headers={},
+                additional_headers=self._build_headers(),
                 user_agent_header="warmbly-py",
                 open_timeout=_OPEN_TIMEOUT,
                 max_size=_MAX_FRAME_SIZE,
-                logger=logger,
+                logger=_HANDSHAKE_LOGGER,
             )
         except InvalidStatus as exc:
-            code = exc.response.status_code
-            raise FatalDisconnect(
-                f"gateway refused the connection (HTTP {code})"
-            ) from exc
+            raise self._refusal(exc) from exc
         except (OSError, WebSocketException) as exc:
             raise GatewayError("could not connect to the gateway") from exc
         self._ws = ws
@@ -330,9 +377,57 @@ class AsyncGatewayClient:
         self._last_heartbeat_ack = now
         logger.debug("gateway connection opened")
 
+    def _uses_header_credential(self) -> bool:
+        return self._token.startswith(_HEADER_CREDENTIAL_PREFIXES)
+
+    def _build_headers(self) -> dict[str, str]:
+        if self._uses_header_credential():
+            return {_CREDENTIAL_HEADER: self._token}
+        return {}
+
     def _build_url(self) -> str:
+        base = f"{self._base_url}/socket/websocket"
+        if self._uses_header_credential():
+            return f"{base}?vsn=2.0.0"
         token = quote(self._token, safe="")
-        return f"{self._base_url}/socket/websocket?token={token}&vsn=2.0.0"
+        return f"{base}?token={token}&vsn=2.0.0"
+
+    @staticmethod
+    def _refusal(exc: InvalidStatus) -> GatewayError:
+        """Map a refused handshake to a fatal or retryable error.
+
+        The server answers a refused upgrade with HTTP 403 and a JSON body
+        ``{code, reason}`` (plus ``retry_after_ms`` when rate limited). Rate
+        limit and connection-cap refusals are retryable; the rest are fatal.
+        """
+        status = exc.response.status_code
+        message = f"gateway refused the connection (HTTP {status})"
+        body = exc.response.body
+        data: Any = None
+        if body:
+            try:
+                data = json.loads(body)
+            except ValueError:
+                data = None
+        if not isinstance(data, dict):
+            return FatalDisconnect(message)
+        raw_code = data.get("code")
+        code = raw_code if isinstance(raw_code, int) else None
+        reason = data.get("reason")
+        if isinstance(reason, str) and reason:
+            message = f"{message}: {reason}"
+        if code in _BACKPRESSURE_CODES:
+            ms = data.get("retry_after_ms")
+            retry_after: float | None = None
+            if (
+                isinstance(ms, (int, float))
+                and not isinstance(ms, bool)
+                and math.isfinite(ms)
+                and ms > 0
+            ):
+                retry_after = float(ms) / 1000.0
+            return _RetryableRefusal(message, retry_after=retry_after)
+        return FatalDisconnect(message, code=code)
 
     async def close(self) -> None:
         """Close the connection and stop reconnecting.
@@ -494,6 +589,8 @@ class AsyncGatewayClient:
                     self._fatal = exc
                     raise
                 except TransientDisconnect as exc:
+                    if isinstance(exc, _RetryableRefusal):
+                        self._retry_after = exc.retry_after
                     await self._sleep_backoff(exc)
                 except GatewayError as exc:
                     # e.g. the socket could not be (re)opened; retry with backoff.
