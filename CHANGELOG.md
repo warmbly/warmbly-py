@@ -9,7 +9,7 @@ assembled from news fragments in `changelog/` by
 
 <!-- towncrier release notes start -->
 
-## [v0.4.0] - 2026-11-29
+## [v0.4.0] - 2026-12-06
 
 ### Added
 
@@ -50,6 +50,7 @@ assembled from news fragments in `changelog/` by
 - Contacts carry `social`, their handle and consent basis on each social channel. `contacts.update` takes `social` (only the channels sent change, and `None` clears one), `contacts.create` accepts it per contact, and imports and exports take `social.<channel>` and `social.<channel>.consent` columns. `UniboxOverview` gains `social_unread`.
 - Added the `read_social` and `manage_social` scopes (bits 34 and 35, both delegated by `manage_emails`); `READ_ONLY_SCOPES`, `FULL_ACCESS_SCOPES` and `ALL_SCOPES` include them as the server's presets do. Gateway: added `SOCIAL_ACCOUNT_UPDATED`, `SOCIAL_CONNECTION_UPDATED`, `SOCIAL_LINK_UPDATED`, `SOCIAL_MESSAGE`, `SOCIAL_IMPORT_UPDATED` and `SOCIAL_ACTION_UPDATED` with their `EVENT_PERMISSIONS` entries. Added `ErrorCode` constants for the social refusals (`social_unavailable`, `social_accept_required`, `social_checkout_required`, `consent_required`, `invalid_social_handle`, `social_accounts_required`, `social_needs_mailbox` and the rest).
 - `StoreStatus` reports `sales_paused` and `mailbox_orders_paused`, the next bundle charge counts `social_seats`, and `ErrorCode` gains `store_sales_paused` and `mailbox_orders_paused`, the `503`s a quote or order gets while purchases or new mailboxes are paused.
+- Added `emails.set_premium_pool_preference` to say whether a mailbox should take one of the workspace's Premium pool slots (`auto`, `prefer` or `never`). `EmailAccount` carries `warmup_tier` (`free`, `regular` or `premium`, the pool it warms in now), `premium_pool_preference` and `premium_pool_admitted_at`. Added `warmup_volume_mode` (`auto` or `manual`) to `EmailAccount` and `emails.update`. Added `ErrorCode` constants `invalid_premium_pool_preference`, `premium_pool_unavailable`, `premium_pool_invalid_size`, `premium_pool_change_in_progress` and `premium_pool_payment_failed`.
 
 ### Changed
 
