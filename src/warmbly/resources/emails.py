@@ -62,6 +62,7 @@ __all__ = [
     "MailboxSyncSettings",
     "MailboxSyncState",
     "PartnerMailboxEnablement",
+    "PremiumPoolPreference",
     "SendAsIdentity",
     "SendIdentity",
     "SendLifecycleState",
@@ -92,7 +93,15 @@ class EmailAccount(BaseModel):
     ``warmup_retention_days`` of ``0`` means the instance setting. When
     ``relay_folder_moves`` is on, filing a conversation in the unibox moves it
     in the mailbox too. ``track_direct_mail`` opts hand-written unibox sends
-    into open and click tracking. ``purchased`` marks a mailbox bought in the
+    into open and click tracking. ``warmup_volume_mode`` is ``auto`` (the
+    recommended ramp, yielding send slots to a live campaign) or ``manual``
+    (the mailbox's own ramp numbers). ``warmup_pool_type`` is the stored pool
+    type, where ``premium`` is the Regular pool every paid plan includes;
+    ``warmup_tier`` names the pool the mailbox warms in now: ``free``,
+    ``regular`` or ``premium`` (the Premium pool, when it holds a slot).
+    ``premium_pool_preference`` is ``auto``, ``prefer`` or ``never``, and
+    ``premium_pool_admitted_at`` is when the mailbox took its Premium pool
+    slot, ``None`` when it holds none. ``purchased`` marks a mailbox bought in the
     store (see :attr:`Warmbly.store`), which cannot be removed or signed in
     again while it is paid for; ``purchase_cancelled_at`` is when its
     subscription ended.
@@ -149,9 +158,13 @@ class EmailAccount(BaseModel):
     warmup_reply_rate: int | None = None
     warmup_tag: str | None = None
     warmup_pool_type: str | None = None
+    warmup_tier: str | None = None
+    premium_pool_preference: str | None = None
+    premium_pool_admitted_at: str | None = None
     warmup_start_time: str | None = None
     warmup_end_time: str | None = None
     warmup_days: int | None = None
+    warmup_volume_mode: str | None = None
     warmup_placement: str | None = None
     warmup_folder: str | None = None
     warmup_retention_days: int | None = None
@@ -491,6 +504,16 @@ class EmailDirectTracking(BaseModel):
     """Whether hand-written unibox sends from a mailbox are tracked."""
 
     track_direct_mail: bool | None = None
+
+
+class PremiumPoolPreference(BaseModel):
+    """A mailbox's say over taking one of the workspace's Premium pool slots.
+
+    ``premium_pool_preference`` is ``auto``, ``prefer`` or ``never``.
+    """
+
+    id: str | None = None
+    premium_pool_preference: str | None = None
 
 
 class BulkMailboxResult(BaseModel):
@@ -847,6 +870,7 @@ def _update_body(
     warmup_start_time: NotGivenOr[str],
     warmup_end_time: NotGivenOr[str],
     warmup_days: NotGivenOr[int],
+    warmup_volume_mode: NotGivenOr[str],
     send_as_email: NotGivenOr[str],
     test_mode: NotGivenOr[str],
     test_send_enabled: NotGivenOr[bool],
@@ -882,6 +906,7 @@ def _update_body(
             "warmup_start_time": warmup_start_time,
             "warmup_end_time": warmup_end_time,
             "warmup_days": warmup_days,
+            "warmup_volume_mode": warmup_volume_mode,
             "send_as_email": send_as_email,
             "test_mode": test_mode,
             "test_send_enabled": test_send_enabled,
@@ -1113,6 +1138,7 @@ class Emails(SyncAPIResource):
         warmup_start_time: NotGivenOr[str] = NOT_GIVEN,
         warmup_end_time: NotGivenOr[str] = NOT_GIVEN,
         warmup_days: NotGivenOr[int] = NOT_GIVEN,
+        warmup_volume_mode: NotGivenOr[str] = NOT_GIVEN,
         send_as_email: NotGivenOr[str] = NOT_GIVEN,
         test_mode: NotGivenOr[str] = NOT_GIVEN,
         test_send_enabled: NotGivenOr[bool] = NOT_GIVEN,
@@ -1144,13 +1170,23 @@ class Emails(SyncAPIResource):
             save_to_sent: Copy sends from this mailbox into its Sent folder.
             warmup: Enable or disable warmup.
             warmup_base: Warmup emails per day at the start of the ramp.
-            warmup_max: Warmup emails per day at the top of the ramp.
-            warmup_increase: Daily ramp increment.
+                Changing it switches the mailbox to ``"manual"`` volume unless
+                ``warmup_volume_mode`` is sent too.
+            warmup_max: Warmup emails per day at the top of the ramp. Changing
+                it switches the mailbox to ``"manual"`` volume unless
+                ``warmup_volume_mode`` is sent too.
+            warmup_increase: Daily ramp increment. Changing it switches the
+                mailbox to ``"manual"`` volume unless ``warmup_volume_mode``
+                is sent too.
             warmup_reply_rate: Target warmup reply rate, as a percentage.
             warmup_tag: The warmup pool tag.
             warmup_start_time: Daily warmup window start (``"HH:MM"``).
             warmup_end_time: Daily warmup window end (``"HH:MM"``).
             warmup_days: Number of days in the warmup week.
+            warmup_volume_mode: ``"auto"`` writes the recommended ramp and,
+                while a live campaign uses the mailbox, gives the campaign the
+                send slots it needs; ``"manual"`` applies ``warmup_base``,
+                ``warmup_increase`` and ``warmup_max`` as set.
             send_as_email: The verified provider alias to send from (see
                 :meth:`identity`). An empty string clears it back to the
                 mailbox's own address.
@@ -1198,6 +1234,7 @@ class Emails(SyncAPIResource):
                 warmup_start_time=warmup_start_time,
                 warmup_end_time=warmup_end_time,
                 warmup_days=warmup_days,
+                warmup_volume_mode=warmup_volume_mode,
                 send_as_email=send_as_email,
                 test_mode=test_mode,
                 test_send_enabled=test_send_enabled,
@@ -1516,6 +1553,36 @@ class Emails(SyncAPIResource):
         return self._post(
             f"/emails/{email_id}/resume-sending",
             cast_to=SendPauseRelease,
+            options=options,
+        )
+
+    def set_premium_pool_preference(
+        self,
+        email_id: str,
+        *,
+        preference: str,
+        options: RequestOptions | None = None,
+    ) -> PremiumPoolPreference:
+        """Set whether the mailbox should take a Premium pool slot.
+
+        ``"auto"`` takes a free slot once the mailbox qualifies, ``"prefer"``
+        ranks it ahead of the workspace's other qualifying mailboxes, and
+        ``"never"`` keeps it in the Regular pool and gives up any slot it holds
+        at once. No preference lowers the bar a mailbox has to meet; the next
+        sweep, within 15 minutes, applies ``"auto"`` and ``"prefer"``. The
+        value is stored as sent, so a retry is safe.
+
+        Any other value raises :class:`~warmbly.BadRequestError` with code
+        ``invalid_premium_pool_preference``. An instance without the Premium
+        pool answers ``409`` ``premium_pool_unavailable``.
+
+        Requires the ``WRITE_EMAILS`` permission (member permission
+        ``manage_emails``).
+        """
+        return self._patch(
+            f"/emails/{email_id}/premium-pool",
+            cast_to=PremiumPoolPreference,
+            body={"preference": preference},
             options=options,
         )
 
@@ -2305,6 +2372,7 @@ class AsyncEmails(AsyncAPIResource):
         warmup_start_time: NotGivenOr[str] = NOT_GIVEN,
         warmup_end_time: NotGivenOr[str] = NOT_GIVEN,
         warmup_days: NotGivenOr[int] = NOT_GIVEN,
+        warmup_volume_mode: NotGivenOr[str] = NOT_GIVEN,
         send_as_email: NotGivenOr[str] = NOT_GIVEN,
         test_mode: NotGivenOr[str] = NOT_GIVEN,
         test_send_enabled: NotGivenOr[bool] = NOT_GIVEN,
@@ -2336,13 +2404,23 @@ class AsyncEmails(AsyncAPIResource):
             save_to_sent: Copy sends from this mailbox into its Sent folder.
             warmup: Enable or disable warmup.
             warmup_base: Warmup emails per day at the start of the ramp.
-            warmup_max: Warmup emails per day at the top of the ramp.
-            warmup_increase: Daily ramp increment.
+                Changing it switches the mailbox to ``"manual"`` volume unless
+                ``warmup_volume_mode`` is sent too.
+            warmup_max: Warmup emails per day at the top of the ramp. Changing
+                it switches the mailbox to ``"manual"`` volume unless
+                ``warmup_volume_mode`` is sent too.
+            warmup_increase: Daily ramp increment. Changing it switches the
+                mailbox to ``"manual"`` volume unless ``warmup_volume_mode``
+                is sent too.
             warmup_reply_rate: Target warmup reply rate, as a percentage.
             warmup_tag: The warmup pool tag.
             warmup_start_time: Daily warmup window start (``"HH:MM"``).
             warmup_end_time: Daily warmup window end (``"HH:MM"``).
             warmup_days: Number of days in the warmup week.
+            warmup_volume_mode: ``"auto"`` writes the recommended ramp and,
+                while a live campaign uses the mailbox, gives the campaign the
+                send slots it needs; ``"manual"`` applies ``warmup_base``,
+                ``warmup_increase`` and ``warmup_max`` as set.
             send_as_email: The verified provider alias to send from (see
                 :meth:`identity`). An empty string clears it back to the
                 mailbox's own address.
@@ -2390,6 +2468,7 @@ class AsyncEmails(AsyncAPIResource):
                 warmup_start_time=warmup_start_time,
                 warmup_end_time=warmup_end_time,
                 warmup_days=warmup_days,
+                warmup_volume_mode=warmup_volume_mode,
                 send_as_email=send_as_email,
                 test_mode=test_mode,
                 test_send_enabled=test_send_enabled,
@@ -2708,6 +2787,36 @@ class AsyncEmails(AsyncAPIResource):
         return await self._post(
             f"/emails/{email_id}/resume-sending",
             cast_to=SendPauseRelease,
+            options=options,
+        )
+
+    async def set_premium_pool_preference(
+        self,
+        email_id: str,
+        *,
+        preference: str,
+        options: RequestOptions | None = None,
+    ) -> PremiumPoolPreference:
+        """Set whether the mailbox should take a Premium pool slot.
+
+        ``"auto"`` takes a free slot once the mailbox qualifies, ``"prefer"``
+        ranks it ahead of the workspace's other qualifying mailboxes, and
+        ``"never"`` keeps it in the Regular pool and gives up any slot it holds
+        at once. No preference lowers the bar a mailbox has to meet; the next
+        sweep, within 15 minutes, applies ``"auto"`` and ``"prefer"``. The
+        value is stored as sent, so a retry is safe.
+
+        Any other value raises :class:`~warmbly.BadRequestError` with code
+        ``invalid_premium_pool_preference``. An instance without the Premium
+        pool answers ``409`` ``premium_pool_unavailable``.
+
+        Requires the ``WRITE_EMAILS`` permission (member permission
+        ``manage_emails``).
+        """
+        return await self._patch(
+            f"/emails/{email_id}/premium-pool",
+            cast_to=PremiumPoolPreference,
+            body={"preference": preference},
             options=options,
         )
 

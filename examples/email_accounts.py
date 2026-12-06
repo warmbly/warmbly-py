@@ -30,6 +30,12 @@ def main() -> None:
     client.emails.warmup_resume(account.id)
     print("warmup status:", client.emails.warmup_ban_status(account.id))
 
+    # Let Warmbly run the recommended ramp, yielding send slots to live
+    # campaigns, and rank this mailbox first for a Premium pool slot.
+    account = client.emails.update(account.id, warmup_volume_mode="auto")
+    print("volume mode:", account.warmup_volume_mode, "tier:", account.warmup_tier)
+    client.emails.set_premium_pool_preference(account.id, preference="prefer")
+
     # Point the tracking domain (open/click tracking) at a verified CNAME.
     status = client.emails.track(account.id, domain="track.example.com")
     print("tracking domain verified:", status.tracking_domain_verified)
