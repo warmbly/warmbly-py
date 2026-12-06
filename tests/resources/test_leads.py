@@ -646,6 +646,17 @@ def test_update_delete_many_sync(client: Warmbly) -> None:
     assert client.leads.delete_many(lead_ids=[LEAD_ID]).deleted == 3
     assert _last(gone).method == "DELETE"
     assert _body(gone) == {"lead_ids": [LEAD_ID]}
+    assert _last(gone).headers["Idempotency-Key"]
+
+    client.leads.delete_many(
+        all_=True, filter={"q": "a"}, options={"idempotency_key": "del-1"}
+    )
+    assert _last(gone).headers["Idempotency-Key"] == "del-1"
+
+    client.leads.delete_many(
+        all_=True, filter={"q": "a"}, options={"headers": {"idempotency-key": "del-2"}}
+    )
+    assert _last(gone).headers["Idempotency-Key"] == "del-2"
 
 
 @respx.mock
@@ -670,6 +681,7 @@ async def test_update_delete_many_async(aclient: AsyncWarmbly) -> None:
     out = await aclient.leads.delete_many(all_=True, filter={"statuses": ["dismissed"]})
     assert out.deleted == 1
     assert _body(gone) == {"all": True, "filter": {"statuses": ["dismissed"]}}
+    assert _last(gone).headers["Idempotency-Key"]
 
 
 # -- enrichment --------------------------------------------------------------

@@ -25,7 +25,13 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
+from websockets.exceptions import (
+    ConnectionClosed,
+    InvalidStatus,
+    SecurityError,
+    WebSocketException,
+)
+from websockets.uri import parse_uri
 
 from .._exceptions import GatewayError
 from .._utils import logger
@@ -110,6 +116,30 @@ def _flatten_group(
             yield from _flatten_group(exc)
         else:
             yield exc
+
+
+class _SameOriginConnect(connect):
+    """``connect`` that never follows a handshake redirect to another origin.
+
+    websockets strips only ``Authorization``, ``Cookie`` and
+    ``Proxy-Authorization`` when it follows a redirect across origins, so the
+    ``X-Warmbly-Token`` header would travel to the new host. The gateway is
+    always reached on the configured origin, so such a redirect is refused.
+    """
+
+    def process_redirect(self, exc: Exception) -> Exception | str:
+        target = super().process_redirect(exc)
+        if isinstance(target, str):
+            here, there = parse_uri(self.uri), parse_uri(target)
+            if (here.secure, here.host, here.port) != (
+                there.secure,
+                there.host,
+                there.port,
+            ):
+                return SecurityError(
+                    f"refusing a gateway redirect to another origin: {there.host}"
+                )
+        return target
 
 
 class TransientDisconnect(GatewayError):
@@ -329,7 +359,7 @@ class AsyncGatewayClient:
     async def _open_socket(self) -> None:
         url = self._build_url()
         try:
-            ws = await connect(
+            ws = await _SameOriginConnect(
                 url,
                 additional_headers=self._build_headers(),
                 user_agent_header="warmbly-py",

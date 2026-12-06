@@ -68,6 +68,8 @@ assembled from news fragments in `changelog/` by
 - A `cursor` passed through `options={"query": ...}` on a list call no longer pins every page to the first one; auto-pagination now advances past it.
 - A `409 idempotency_outcome_unknown` is raised at once instead of being retried with the same key, which could only get the same answer.
 - Gateway `retry_after_ms` hints that are not positive finite numbers are ignored in favour of normal backoff, and `contacts.bulk_delete` now forwards `exclude` even without `select_all` or `filters`.
+- A request that timed out or lost its connection after it may have reached the server is no longer resent when it is a write without an `Idempotency-Key`, such as a multipart upload, so a lost answer cannot store the upload twice. Requests that never left (the connection could not be opened) are still retried.
+- `leads.delete_many` sends an `Idempotency-Key`, so a retry of a filtered delete replays the first answer instead of deleting leads that began to match the filter in between.
 
 ### Security
 
@@ -76,6 +78,7 @@ assembled from news fragments in `changelog/` by
 - The inbound webhook URL on integration connections and the signing secret returned by `connection_webhook_secret` are now left out of the model `repr`, so printing or logging a response no longer exposes them.
 - Debug request logs now redact `cookies` and `two_factor_password` request fields, and a connect checkpoint's `qr_code` and `pairing_code` are left out of the model `repr`.
 - The realtime gateway's WebSocket handshake no longer writes the `X-Warmbly-Token` credential, or a JWT in the socket URL, into the SDK's debug logs.
+- The realtime gateway refuses a handshake redirect to another origin, so the `X-Warmbly-Token` credential is only ever sent to the configured gateway host.
 
 
 ## [v0.3.0] - 2026-09-07

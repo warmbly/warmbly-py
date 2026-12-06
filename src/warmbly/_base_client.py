@@ -234,6 +234,19 @@ class BaseClient:
             return False
         return status_code in _RETRY_STATUS or status_code >= 500
 
+    @staticmethod
+    def _can_resend(prepared: _PreparedRequest, exc: httpx.HTTPError) -> bool:
+        """Whether a request that failed in transport may be sent again.
+
+        A request that never reached the server (the connection could not be
+        opened) is always safe to resend. One that may have arrived is resent
+        only when repeating it cannot act twice: an idempotent method, or a
+        write carrying an ``Idempotency-Key`` the server replays.
+        """
+        if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+            return True
+        return prepared.method in _IDEMPOTENT_METHODS or prepared.has_idempotency_key
+
     def _retry_delay(self, attempt: int, headers: Mapping[str, str] | None) -> float:
         if headers is not None:
             server = _parse_retry_after(headers)
@@ -388,13 +401,13 @@ class SyncAPIClient(BaseClient):
                     timeout=prepared.timeout,
                 )
             except httpx.TimeoutException as exc:
-                if remaining > 0:
+                if remaining > 0 and self._can_resend(prepared, exc):
                     remaining, attempt = remaining - 1, attempt + 1
                     time.sleep(self._retry_delay(attempt, None))
                     continue
                 raise APITimeoutError(cause=exc) from exc
             except httpx.HTTPError as exc:
-                if remaining > 0:
+                if remaining > 0 and self._can_resend(prepared, exc):
                     remaining, attempt = remaining - 1, attempt + 1
                     time.sleep(self._retry_delay(attempt, None))
                     continue
@@ -558,13 +571,13 @@ class AsyncAPIClient(BaseClient):
                     timeout=prepared.timeout,
                 )
             except httpx.TimeoutException as exc:
-                if remaining > 0:
+                if remaining > 0 and self._can_resend(prepared, exc):
                     remaining, attempt = remaining - 1, attempt + 1
                     await asyncio.sleep(self._retry_delay(attempt, None))
                     continue
                 raise APITimeoutError(cause=exc) from exc
             except httpx.HTTPError as exc:
-                if remaining > 0:
+                if remaining > 0 and self._can_resend(prepared, exc):
                     remaining, attempt = remaining - 1, attempt + 1
                     await asyncio.sleep(self._retry_delay(attempt, None))
                     continue

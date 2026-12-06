@@ -66,9 +66,12 @@ def main() -> None:
 
     # Order exactly the total that was shown. If the quote expired and the
     # price moved, nothing is charged and the error carries a fresh quote.
+    # Without enable_auto_reload=False an order also turns the balance's
+    # automatic reload on (unless the workspace set it up itself); this
+    # example only buys what was shown.
     try:
         order = client.store.create_order(
-            quote_id=quote.id, expected_due_now_micros=due_now
+            quote_id=quote.id, expected_due_now_micros=due_now, enable_auto_reload=False
         )
     except ConflictError as exc:
         if exc.code != "price_changed" or not isinstance(exc.body, dict):

@@ -63,12 +63,14 @@ def main() -> None:
         job = client.social.retrieve_import(started.import_id)
         print("import", job.status, f"{job.processed}/{job.total}")
 
-    # Let the campaign's social steps run from this account.
+    # Let the campaign's social steps run from this account. The set call
+    # replaces the whole list, so only fill an empty one here; changing a list
+    # someone else may be editing is a separate, deliberate step.
     senders = client.campaigns.social_accounts(campaign_id)
-    if account.id not in senders.account_ids:
-        client.campaigns.set_social_accounts(
-            campaign_id, account_ids=[*senders.account_ids, account.id]
-        )
+    if not senders.account_ids:
+        client.campaigns.set_social_accounts(campaign_id, account_ids=[account.id])
+    elif account.id not in senders.account_ids:
+        print("campaign already has social senders:", senders.account_ids)
 
     # Answer the oldest unread LinkedIn conversation.
     for conversation in client.social.list_conversations(

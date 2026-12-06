@@ -13,7 +13,10 @@ selected organization.
 Tests and batches cost money past the workspace's monthly free allowance, so
 the create routes take ``max_usd``: the most the caller agrees to pay. A
 refused request sends and charges nothing. Creating a test or batch carries an
-``Idempotency-Key`` automatically, so a retry is never charged twice.
+``Idempotency-Key`` automatically, so the SDK's own retries are never charged
+twice. A separate call gets a new key and starts, and charges for, another run:
+to retry by hand after losing an answer, pass one
+``options={"idempotency_key": ...}`` on the first call and every retry.
 
 Single objects arrive wrapped as ``{"data": ...}``; each wrapper is a small
 envelope model exposing that object on ``.data``.

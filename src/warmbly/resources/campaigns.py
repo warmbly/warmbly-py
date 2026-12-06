@@ -2664,7 +2664,10 @@ class Campaigns(SyncAPIResource):
         pass the same ``options={"idempotency_key": ...}`` both times. A
         ``409`` ``idempotency_outcome_unknown`` means the first attempt may
         already have approved leads and the same key only repeats that
-        answer: check :meth:`review` before starting again with a new key
+        answer. The counts in :meth:`review` cannot say which leads those
+        were, so reconcile the ``contact_ids`` you sent with
+        :meth:`list_review_leads` and approve only the ones still waiting. A
+        fresh ``select_all`` call is a new approval of whoever is waiting now
         (see the retries guide).
         Requires the ``send_campaigns`` scope.
 
@@ -4344,7 +4347,10 @@ class AsyncCampaigns(AsyncAPIResource):
         pass the same ``options={"idempotency_key": ...}`` both times. A
         ``409`` ``idempotency_outcome_unknown`` means the first attempt may
         already have approved leads and the same key only repeats that
-        answer: check :meth:`review` before starting again with a new key
+        answer. The counts in :meth:`review` cannot say which leads those
+        were, so reconcile the ``contact_ids`` you sent with
+        :meth:`list_review_leads` and approve only the ones still waiting. A
+        fresh ``select_all`` call is a new approval of whoever is waiting now
         (see the retries guide).
         Requires the ``send_campaigns`` scope.
 

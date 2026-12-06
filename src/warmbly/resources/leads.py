@@ -25,6 +25,7 @@ key like every other side-effectful call, so a retry replays the first answer.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
@@ -473,6 +474,21 @@ def _read(options: RequestOptions | None) -> RequestOptions:
     return merged
 
 
+def _keyed(options: RequestOptions | None) -> RequestOptions:
+    """Send an ``Idempotency-Key`` on a ``DELETE`` that removes a selection.
+
+    A filtered delete is resent on a transient failure; with a key the server
+    replays the first answer instead of deleting leads that started matching
+    the filter in between. A key the caller set is kept.
+    """
+    merged = cast(RequestOptions, dict(options or {}))
+    headers: dict[str, Any] = dict(merged.get("headers") or {})
+    if not any(k.lower() == "idempotency-key" for k in headers):
+        headers["Idempotency-Key"] = merged.get("idempotency_key") or str(uuid.uuid4())
+    merged["headers"] = headers
+    return merged
+
+
 def _selection(
     *,
     lead_ids: NotGivenOr[Sequence[str]],
@@ -908,6 +924,10 @@ class Leads(SyncAPIResource):
     ) -> LeadsDeleted:
         """Delete the selected leads. Deleting what is gone is a no-op.
 
+        The call carries an ``Idempotency-Key``, so a retry after a lost answer
+        replays the first deletion rather than deleting leads that began to
+        match ``filter`` since.
+
         Requires the ``BULK_CONTACTS`` permission.
 
         Args:
@@ -919,7 +939,7 @@ class Leads(SyncAPIResource):
             "/leads",
             cast_to=LeadsDeleted,
             body=_selection(lead_ids=lead_ids, all_=all_, filter=filter),
-            options=options,
+            options=_keyed(options),
         )
 
     # -- enrichment -----------------------------------------------------------
@@ -1070,7 +1090,9 @@ class Leads(SyncAPIResource):
         ``email`` the finder works out the address at the lead's domain, which
         is charged to the workspace balance (refunded when none turns up).
         People are matched by name, so adding someone again lands on the same
-        person, but a retried lookup charges again.
+        person. The SDK's own retries reuse one idempotency key and replay the
+        first answer, but a new call without ``email`` looks the address up,
+        and charges, again.
 
         Requires the ``WRITE_CONTACTS`` permission.
         """
@@ -1140,8 +1162,10 @@ class Leads(SyncAPIResource):
     ) -> LeadPerson:
         """Work out a person's address at the lead's domain again.
 
-        Charged to the workspace balance (refunded when none turns up), and
-        charged again if retried, so retry only after reading the person back.
+        Charged to the workspace balance (refunded when none turns up). The
+        SDK's own retries reuse one idempotency key, so the server replays the
+        first answer rather than charging again; a new call is a new lookup and
+        is charged again, so read the person back before calling once more.
 
         Requires the ``WRITE_CONTACTS`` permission.
         """
@@ -1521,6 +1545,10 @@ class AsyncLeads(AsyncAPIResource):
     ) -> LeadsDeleted:
         """Delete the selected leads. Deleting what is gone is a no-op.
 
+        The call carries an ``Idempotency-Key``, so a retry after a lost answer
+        replays the first deletion rather than deleting leads that began to
+        match ``filter`` since.
+
         Requires the ``BULK_CONTACTS`` permission.
 
         Args:
@@ -1532,7 +1560,7 @@ class AsyncLeads(AsyncAPIResource):
             "/leads",
             cast_to=LeadsDeleted,
             body=_selection(lead_ids=lead_ids, all_=all_, filter=filter),
-            options=options,
+            options=_keyed(options),
         )
 
     # -- enrichment -----------------------------------------------------------
@@ -1683,7 +1711,9 @@ class AsyncLeads(AsyncAPIResource):
         ``email`` the finder works out the address at the lead's domain, which
         is charged to the workspace balance (refunded when none turns up).
         People are matched by name, so adding someone again lands on the same
-        person, but a retried lookup charges again.
+        person. The SDK's own retries reuse one idempotency key and replay the
+        first answer, but a new call without ``email`` looks the address up,
+        and charges, again.
 
         Requires the ``WRITE_CONTACTS`` permission.
         """
@@ -1753,8 +1783,10 @@ class AsyncLeads(AsyncAPIResource):
     ) -> LeadPerson:
         """Work out a person's address at the lead's domain again.
 
-        Charged to the workspace balance (refunded when none turns up), and
-        charged again if retried, so retry only after reading the person back.
+        Charged to the workspace balance (refunded when none turns up). The
+        SDK's own retries reuse one idempotency key, so the server replays the
+        first answer rather than charging again; a new call is a new lookup and
+        is charged again, so read the person back before calling once more.
 
         Requires the ``WRITE_CONTACTS`` permission.
         """
