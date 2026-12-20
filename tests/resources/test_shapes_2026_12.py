@@ -781,3 +781,44 @@ def test_webhook_endpoint_managed_by() -> None:
     assert ep.managed_by == "graphkit"
     assert list(ep.event_types) == ["thread.archived"]
     assert not (ep.model_extra or {})
+
+
+MESSAGE = {
+    "id": "msg-1",
+    "gmail_id": "",
+    "uid": 42,
+    "email_id": EID,
+    "folder": "inbox",
+    "parent_id": "",
+    "thread_id": "th-1",
+    "flags": ["\\\\Seen"],
+    "from": ["Ada <ada@example.com>"],
+    "to": ["sales@example.com"],
+    "subject": "Re: hello",
+    "body_plain": "hi",
+}
+
+
+@respx.mock
+def test_unibox_retrieve_carries_mailbox_and_folder(client: Warmbly) -> None:
+    respx.get(f"{BASE_URL}/unibox/msg-1").mock(
+        return_value=httpx.Response(200, json=MESSAGE)
+    )
+    msg = client.unibox.retrieve("msg-1")
+    assert msg.email_id == EID
+    assert msg.folder == "inbox"
+    assert msg.from_ == ["Ada <ada@example.com>"]
+    assert not msg.model_extra
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_async_unibox_retrieve_carries_mailbox_and_folder(
+    aclient: AsyncWarmbly,
+) -> None:
+    respx.get(f"{BASE_URL}/unibox/msg-1").mock(
+        return_value=httpx.Response(200, json=MESSAGE)
+    )
+    msg = await aclient.unibox.retrieve("msg-1")
+    assert msg.email_id == EID
+    assert msg.folder == "inbox"
