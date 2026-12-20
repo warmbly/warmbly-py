@@ -33,12 +33,18 @@ __all__ = [
 
 
 class Group(BaseModel):
-    """A folder, tag, or category."""
+    """A folder, tag, or category.
+
+    ``clear_on_reply`` is set only on a category (a conversation label):
+    ``True`` for a task label that clears once the conversation is answered
+    or archived, ``False`` to keep it. ``None`` means the workspace default.
+    """
 
     id: str
     title: str | None = None
     color: str | None = None
     position: int | None = None
+    clear_on_reply: bool | None = None
     created_at: str | None = None
     updated_at: str | None = None
 
@@ -75,6 +81,7 @@ class Groups(SyncAPIResource):
         *,
         title: str,
         color: NotGivenOr[str] = NOT_GIVEN,
+        clear_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> Group:
         """Create a group.
@@ -82,11 +89,16 @@ class Groups(SyncAPIResource):
         Args:
             title: The label, 1-50 characters.
             color: A display colour.
+            clear_on_reply: Categories only: ``True`` makes this a task label
+                that clears once the conversation is answered or archived,
+                ``False`` keeps it. Omit for the workspace default.
         """
         return self._post(
             f"/{self._name}",
             cast_to=Group,
-            body=drop_not_given({"title": title, "color": color}),
+            body=drop_not_given(
+                {"title": title, "color": color, "clear_on_reply": clear_on_reply}
+            ),
             options=options,
         )
 
@@ -96,13 +108,23 @@ class Groups(SyncAPIResource):
         *,
         title: NotGivenOr[str] = NOT_GIVEN,
         color: NotGivenOr[str] = NOT_GIVEN,
+        clear_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> Group:
-        """Rename or recolour a group."""
+        """Rename or recolour a group.
+
+        Args:
+            title: The new label.
+            color: The new display colour.
+            clear_on_reply: Categories only: whether the label clears once the
+                conversation is answered or archived.
+        """
         return self._patch(
             f"/{self._name}/{group_id}",
             cast_to=Group,
-            body=drop_not_given({"title": title, "color": color}),
+            body=drop_not_given(
+                {"title": title, "color": color, "clear_on_reply": clear_on_reply}
+            ),
             options=options,
         )
 
@@ -145,6 +167,7 @@ class AsyncGroups(AsyncAPIResource):
         *,
         title: str,
         color: NotGivenOr[str] = NOT_GIVEN,
+        clear_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> Group:
         """Create a group.
@@ -152,11 +175,16 @@ class AsyncGroups(AsyncAPIResource):
         Args:
             title: The label, 1-50 characters.
             color: A display colour.
+            clear_on_reply: Categories only: ``True`` makes this a task label
+                that clears once the conversation is answered or archived,
+                ``False`` keeps it. Omit for the workspace default.
         """
         return await self._post(
             f"/{self._name}",
             cast_to=Group,
-            body=drop_not_given({"title": title, "color": color}),
+            body=drop_not_given(
+                {"title": title, "color": color, "clear_on_reply": clear_on_reply}
+            ),
             options=options,
         )
 
@@ -166,13 +194,23 @@ class AsyncGroups(AsyncAPIResource):
         *,
         title: NotGivenOr[str] = NOT_GIVEN,
         color: NotGivenOr[str] = NOT_GIVEN,
+        clear_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> Group:
-        """Rename or recolour a group."""
+        """Rename or recolour a group.
+
+        Args:
+            title: The new label.
+            color: The new display colour.
+            clear_on_reply: Categories only: whether the label clears once the
+                conversation is answered or archived.
+        """
         return await self._patch(
             f"/{self._name}/{group_id}",
             cast_to=Group,
-            body=drop_not_given({"title": title, "color": color}),
+            body=drop_not_given(
+                {"title": title, "color": color, "clear_on_reply": clear_on_reply}
+            ),
             options=options,
         )
 
