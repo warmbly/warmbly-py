@@ -58,6 +58,7 @@ from .resources import (
     AsyncLeadSync,
     AsyncMe,
     AsyncMeetings,
+    AsyncMembers,
     AsyncMigrations,
     AsyncOAuthApplications,
     AsyncOutreach,
@@ -94,6 +95,7 @@ from .resources import (
     LeadSync,
     Me,
     Meetings,
+    Members,
     Migrations,
     OAuthApplications,
     Outreach,
@@ -248,6 +250,10 @@ class Warmbly(SyncAPIClient):
     @cached_property
     def teams(self) -> Teams:
         return Teams(self)
+
+    @cached_property
+    def members(self) -> Members:
+        return Members(self)
 
     @cached_property
     def meetings(self) -> Meetings:
@@ -454,6 +460,10 @@ class AsyncWarmbly(AsyncAPIClient):
     @cached_property
     def teams(self) -> AsyncTeams:
         return AsyncTeams(self)
+
+    @cached_property
+    def members(self) -> AsyncMembers:
+        return AsyncMembers(self)
 
     @cached_property
     def meetings(self) -> AsyncMeetings:

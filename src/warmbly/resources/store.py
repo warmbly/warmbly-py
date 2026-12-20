@@ -47,13 +47,17 @@ __all__ = [
     "StoreAutoReload",
     "StoreBalance",
     "StoreCard",
+    "StoreCloudflareAccount",
+    "StoreCloudflareSignIn",
     "StoreConsentLink",
     "StoreDNSCheck",
     "StoreDNSConflict",
+    "StoreDNSProvider",
     "StoreDNSRecord",
     "StoreDisconnected",
     "StoreDomain",
     "StoreDomainConnection",
+    "StoreDomainLookup",
     "StoreDomainOffer",
     "StoreDomainSearch",
     "StoreLimits",
@@ -67,6 +71,7 @@ __all__ = [
     "StorePhoto",
     "StoreQuote",
     "StoreQuoteLine",
+    "StoreRecordsCheck",
     "StoreRegistrant",
     "StoreSignIn",
     "StoreStatus",
@@ -297,10 +302,40 @@ class StoreDNSCheck(BaseModel):
     records: Sequence[StoreDNSRecord] = []
 
 
+class StoreDNSProvider(BaseModel):
+    """Who serves a domain's DNS.
+
+    ``connect`` is ``cloudflare`` when Warmbly can write the records there
+    itself (connect the Cloudflare account that holds the domain), and
+    ``None`` otherwise. ``help_url`` is the provider's guide to adding a
+    record.
+    """
+
+    id: str | None = None
+    name: str | None = None
+    connect: str | None = None
+    help_url: str | None = None
+
+
+class StoreRecordsCheck(BaseModel):
+    """The last public DNS check of records added by hand.
+
+    ``status`` says whether they were all found; ``missing`` counts the ones
+    that were not.
+    """
+
+    status: str | None = None
+    missing: int | None = None
+    checked_at: str | None = None
+
+
 class StoreDomainConnection(BaseModel):
     """How far a domain registered elsewhere is connected.
 
-    ``method`` is ``nameservers`` or ``manual``.
+    ``method`` is ``nameservers``, ``cloudflare``, ``manual`` or
+    ``subdomain`` (its records live in its parent's DNS). ``dns_provider`` is
+    who serves the DNS when the customer hosts it; ``records_check`` is set
+    for records added by hand only.
     """
 
     method: str | None = None
@@ -308,6 +343,43 @@ class StoreDomainConnection(BaseModel):
     expires_at: str | None = None
     checked_at: str | None = None
     current_nameservers: Sequence[str] = []
+    dns_provider: StoreDNSProvider | None = None
+    records_check: StoreRecordsCheck | None = None
+
+
+class StoreDomainLookup(BaseModel):
+    """A domain's DNS host, read before connecting it.
+
+    ``recommended_method`` is how to connect it (``cloudflare`` or
+    ``nameservers``). ``existing_id`` is the store domain when the workspace
+    already has it.
+    """
+
+    domain: str | None = None
+    nameservers: Sequence[str] = []
+    dns_provider: StoreDNSProvider | None = None
+    recommended_method: str | None = None
+    existing_id: str | None = None
+
+
+class StoreCloudflareAccount(BaseModel):
+    """A Cloudflare account the workspace connected for its domains' DNS.
+
+    Warmbly writes every record there, so nothing is added by hand. The
+    account's token is never returned.
+    """
+
+    id: str
+    kind: str | None = None
+    account_name: str | None = None
+    status: str | None = None
+    created_at: str | None = None
+
+
+class StoreCloudflareSignIn(BaseModel):
+    """Where to send the browser to grant a Cloudflare account."""
+
+    authorize_url: str | None = None
 
 
 class StoreDNSConflict(BaseModel):
@@ -358,6 +430,7 @@ class StoreDomain(BaseModel):
     mailbox_count: int | None = None
     nameservers: Sequence[str] = []
     connection: StoreDomainConnection | None = None
+    parent_domain: str | None = None
     dns_conflicts: Sequence[StoreDNSConflict] = []
     owner_verification: StoreOwnerVerification | None = None
     transfer: StoreTransferRequest | None = None
@@ -827,6 +900,7 @@ class Store(SyncAPIResource):
         *,
         domain: str,
         method: str,
+        cloudflare_account_id: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> StoreDomain:
         """Add a domain registered elsewhere, so mailboxes can be bought on it.
@@ -837,13 +911,132 @@ class Store(SyncAPIResource):
 
         Args:
             domain: The domain name.
-            method: ``nameservers`` (move the domain's DNS here) or ``manual``
-                (add the records at its DNS provider).
+            method: ``nameservers`` (move the domain's DNS here) or
+                ``cloudflare`` (Warmbly writes the records in the connected
+                Cloudflare account that holds the domain). Call
+                :meth:`lookup_domain` first to see which fits. Records added
+                by hand are refused with ``connect_method_unavailable``, or
+                ``cloudflare_connect_required`` when the DNS is in Cloudflare.
+            cloudflare_account_id: The connected Cloudflare account; required
+                with ``cloudflare``.
         """
         return self._post(
             "/store/domains/connect",
             cast_to=StoreDomain,
-            body={"domain": domain, "method": method},
+            body=drop_not_given(
+                {
+                    "domain": domain,
+                    "method": method,
+                    "cloudflare_account_id": cloudflare_account_id,
+                }
+            ),
+            options=options,
+        )
+
+    def lookup_domain(
+        self, *, domain: str, options: RequestOptions | None = None
+    ) -> StoreDomainLookup:
+        """Find who serves a domain's DNS before connecting it.
+
+        Answers the DNS provider, the recommended way to connect, and
+        ``existing_id`` when the workspace already has the domain. Nothing is
+        charged. Requires the ``MANAGE_STORE`` API permission.
+        """
+        return self._get(
+            "/store/domains/lookup",
+            cast_to=StoreDomainLookup,
+            query={"domain": domain},
+            options=options,
+        )
+
+    def change_domain_connection(
+        self,
+        domain_id: str,
+        *,
+        method: str,
+        cloudflare_account_id: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> StoreDomain:
+        """Move a connected domain to Cloudflare or to nameservers.
+
+        Requires the ``MANAGE_STORE`` API permission.
+
+        Args:
+            domain_id: The store domain.
+            method: ``cloudflare`` or ``nameservers``.
+            cloudflare_account_id: The connected Cloudflare account that
+                holds the domain; required with ``cloudflare``.
+        """
+        return self._post(
+            f"/store/domains/{domain_id}/connection",
+            cast_to=StoreDomain,
+            body=drop_not_given(
+                {"method": method, "cloudflare_account_id": cloudflare_account_id}
+            ),
+            options=options,
+        )
+
+    def list_cloudflare_accounts(
+        self, *, options: RequestOptions | None = None
+    ) -> SyncCursorPage[StoreCloudflareAccount]:
+        """List the Cloudflare accounts connected for domain DNS.
+
+        Requires the ``MANAGE_STORE`` API permission.
+        """
+        return self._get_api_list(
+            "/store/cloudflare-accounts",
+            model=StoreCloudflareAccount,
+            options=options,
+        )
+
+    def connect_cloudflare_account(
+        self, *, api_token: str, options: RequestOptions | None = None
+    ) -> StoreCloudflareAccount:
+        """Connect a Cloudflare account with an API token it issued.
+
+        Warmbly then writes a connected domain's records there. The token is
+        handed on and never returned. Requires the ``MANAGE_STORE`` API
+        permission.
+        """
+        return self._post(
+            "/store/cloudflare-accounts",
+            cast_to=StoreCloudflareAccount,
+            body={"api_token": api_token},
+            options=options,
+        )
+
+    def start_cloudflare_sign_in(
+        self,
+        *,
+        return_to: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> StoreCloudflareSignIn:
+        """Start granting a Cloudflare account through Cloudflare's sign-in.
+
+        Send the browser to ``authorize_url``. Requires the ``MANAGE_STORE``
+        API permission.
+
+        Args:
+            return_to: Where the browser lands once the grant is done.
+        """
+        return self._post(
+            "/store/cloudflare-accounts/sign-in",
+            cast_to=StoreCloudflareSignIn,
+            body=drop_not_given({"return_to": return_to}),
+            options=options,
+        )
+
+    def disconnect_cloudflare_account(
+        self, account_id: str, *, options: RequestOptions | None = None
+    ) -> None:
+        """Disconnect a Cloudflare account.
+
+        An account a connected domain still uses is refused with
+        ``cloudflare_in_use``. Requires the ``MANAGE_STORE`` API permission.
+        """
+        self._delete(
+            f"/store/cloudflare-accounts/{account_id}",
+            cast_to=type(None),
             options=options,
         )
 
@@ -1458,6 +1651,7 @@ class AsyncStore(AsyncAPIResource):
         *,
         domain: str,
         method: str,
+        cloudflare_account_id: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> StoreDomain:
         """Add a domain registered elsewhere, so mailboxes can be bought on it.
@@ -1468,13 +1662,132 @@ class AsyncStore(AsyncAPIResource):
 
         Args:
             domain: The domain name.
-            method: ``nameservers`` (move the domain's DNS here) or ``manual``
-                (add the records at its DNS provider).
+            method: ``nameservers`` (move the domain's DNS here) or
+                ``cloudflare`` (Warmbly writes the records in the connected
+                Cloudflare account that holds the domain). Call
+                :meth:`lookup_domain` first to see which fits. Records added
+                by hand are refused with ``connect_method_unavailable``, or
+                ``cloudflare_connect_required`` when the DNS is in Cloudflare.
+            cloudflare_account_id: The connected Cloudflare account; required
+                with ``cloudflare``.
         """
         return await self._post(
             "/store/domains/connect",
             cast_to=StoreDomain,
-            body={"domain": domain, "method": method},
+            body=drop_not_given(
+                {
+                    "domain": domain,
+                    "method": method,
+                    "cloudflare_account_id": cloudflare_account_id,
+                }
+            ),
+            options=options,
+        )
+
+    async def lookup_domain(
+        self, *, domain: str, options: RequestOptions | None = None
+    ) -> StoreDomainLookup:
+        """Find who serves a domain's DNS before connecting it.
+
+        Answers the DNS provider, the recommended way to connect, and
+        ``existing_id`` when the workspace already has the domain. Nothing is
+        charged. Requires the ``MANAGE_STORE`` API permission.
+        """
+        return await self._get(
+            "/store/domains/lookup",
+            cast_to=StoreDomainLookup,
+            query={"domain": domain},
+            options=options,
+        )
+
+    async def change_domain_connection(
+        self,
+        domain_id: str,
+        *,
+        method: str,
+        cloudflare_account_id: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> StoreDomain:
+        """Move a connected domain to Cloudflare or to nameservers.
+
+        Requires the ``MANAGE_STORE`` API permission.
+
+        Args:
+            domain_id: The store domain.
+            method: ``cloudflare`` or ``nameservers``.
+            cloudflare_account_id: The connected Cloudflare account that
+                holds the domain; required with ``cloudflare``.
+        """
+        return await self._post(
+            f"/store/domains/{domain_id}/connection",
+            cast_to=StoreDomain,
+            body=drop_not_given(
+                {"method": method, "cloudflare_account_id": cloudflare_account_id}
+            ),
+            options=options,
+        )
+
+    def list_cloudflare_accounts(
+        self, *, options: RequestOptions | None = None
+    ) -> AsyncPaginator[StoreCloudflareAccount]:
+        """List the Cloudflare accounts connected for domain DNS.
+
+        Requires the ``MANAGE_STORE`` API permission.
+        """
+        return self._get_api_list(
+            "/store/cloudflare-accounts",
+            model=StoreCloudflareAccount,
+            options=options,
+        )
+
+    async def connect_cloudflare_account(
+        self, *, api_token: str, options: RequestOptions | None = None
+    ) -> StoreCloudflareAccount:
+        """Connect a Cloudflare account with an API token it issued.
+
+        Warmbly then writes a connected domain's records there. The token is
+        handed on and never returned. Requires the ``MANAGE_STORE`` API
+        permission.
+        """
+        return await self._post(
+            "/store/cloudflare-accounts",
+            cast_to=StoreCloudflareAccount,
+            body={"api_token": api_token},
+            options=options,
+        )
+
+    async def start_cloudflare_sign_in(
+        self,
+        *,
+        return_to: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> StoreCloudflareSignIn:
+        """Start granting a Cloudflare account through Cloudflare's sign-in.
+
+        Send the browser to ``authorize_url``. Requires the ``MANAGE_STORE``
+        API permission.
+
+        Args:
+            return_to: Where the browser lands once the grant is done.
+        """
+        return await self._post(
+            "/store/cloudflare-accounts/sign-in",
+            cast_to=StoreCloudflareSignIn,
+            body=drop_not_given({"return_to": return_to}),
+            options=options,
+        )
+
+    async def disconnect_cloudflare_account(
+        self, account_id: str, *, options: RequestOptions | None = None
+    ) -> None:
+        """Disconnect a Cloudflare account.
+
+        An account a connected domain still uses is refused with
+        ``cloudflare_in_use``. Requires the ``MANAGE_STORE`` API permission.
+        """
+        await self._delete(
+            f"/store/cloudflare-accounts/{account_id}",
+            cast_to=type(None),
             options=options,
         )
 

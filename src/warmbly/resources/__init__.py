@@ -34,6 +34,7 @@ from .integrations import AsyncIntegrations, Integrations
 from .lead_sync import AsyncLeadSync, LeadSync
 from .leads import AsyncLeads, Leads
 from .meetings import AsyncMeetings, Meetings
+from .members import AsyncMembers, Members
 from .migrations import AsyncMigrations, Migrations
 from .oauth_applications import AsyncOAuthApplications, OAuthApplications
 from .outreach import AsyncOutreach, Outreach
@@ -91,6 +92,7 @@ __all__ = [
     "AsyncLeads",
     "AsyncMe",
     "AsyncMeetings",
+    "AsyncMembers",
     "AsyncMigrations",
     "AsyncOAuthApplications",
     "AsyncOutreach",
@@ -128,6 +130,7 @@ __all__ = [
     "Leads",
     "Me",
     "Meetings",
+    "Members",
     "Migrations",
     "OAuthApplications",
     "Outreach",

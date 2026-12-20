@@ -23,6 +23,7 @@ from .._types import NOT_GIVEN, NotGiven, NotGivenOr, RequestOptions
 from .._utils import drop_not_given
 from .crm import CrmExternalRef
 from .salesforce import ContactSalesforcePanel
+from .unibox import Message
 
 __all__ = [
     "AsyncContacts",
@@ -1500,6 +1501,25 @@ class Contacts(SyncAPIResource):
             options=options,
         )
 
+    def retrieve_email(
+        self,
+        contact_id: str,
+        task_id: str,
+        *,
+        options: RequestOptions | None = None,
+    ) -> Message:
+        """Read one email a campaign sent this contact, with its body.
+
+        ``task_id`` is the ``task_id`` of a row from :meth:`list_emails`. Reading
+        it does not mark anything seen. Requires the ``READ_CONTACTS`` and
+        ``READ_UNIBOX`` permissions.
+        """
+        return self._get(
+            f"/contacts/{contact_id}/emails/{task_id}",
+            cast_to=Message,
+            options=options,
+        )
+
     def list_deals(
         self, contact_id: str, *, options: RequestOptions | None = None
     ) -> SyncCursorPage[dict[str, Any]]:
@@ -2472,6 +2492,25 @@ class AsyncContacts(AsyncAPIResource):
             f"/contacts/{contact_id}/emails",
             model=ContactSentEmail,
             query={"limit": limit, "before_at": before_at, "before_id": before_id},
+            options=options,
+        )
+
+    async def retrieve_email(
+        self,
+        contact_id: str,
+        task_id: str,
+        *,
+        options: RequestOptions | None = None,
+    ) -> Message:
+        """Read one email a campaign sent this contact, with its body.
+
+        ``task_id`` is the ``task_id`` of a row from :meth:`list_emails`. Reading
+        it does not mark anything seen. Requires the ``READ_CONTACTS`` and
+        ``READ_UNIBOX`` permissions.
+        """
+        return await self._get(
+            f"/contacts/{contact_id}/emails/{task_id}",
+            cast_to=Message,
             options=options,
         )
 

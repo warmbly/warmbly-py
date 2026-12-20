@@ -26,11 +26,14 @@ from .._pagination import AsyncPaginator, SyncCursorPage
 from .._resource import AsyncAPIResource, SyncAPIResource
 from .._types import NOT_GIVEN, NotGiven, NotGivenOr, RequestOptions
 from .._utils import drop_not_given
+from .contacts import Contact
 
 __all__ = [
     "AsyncIntegrations",
     "ClaySettings",
     "CommunityApp",
+    "CompanyEnrichContactResult",
+    "CompanyEnrichResult",
     "InboundUrlRotated",
     "IntegrationBooking",
     "IntegrationCatalogEntry",
@@ -47,6 +50,29 @@ __all__ = [
     "Integrations",
     "PushResult",
 ]
+
+
+class CompanyEnrichResult(BaseModel):
+    """The CompanyEnrich answer to one query, passed through whole.
+
+    ``data`` is the provider's JSON, with large integers as decimal strings.
+    ``credits_consumed`` is set only when the provider reported a charge.
+    """
+
+    data: Any = None
+    credits_consumed: float | None = None
+
+
+class CompanyEnrichContactResult(CompanyEnrichResult):
+    """The outcome of enriching one contact with CompanyEnrich.
+
+    ``updated_fields`` names the fields actually changed, such as
+    ``company`` or ``custom_fields.companyenrich_domain``; it can be empty.
+    ``contact`` is the contact as saved.
+    """
+
+    contact: Contact | None = None
+    updated_fields: Sequence[str] = []
 
 
 class IntegrationCatalogEntry(BaseModel):
@@ -684,6 +710,80 @@ class Integrations(SyncAPIResource):
             options=options,
         )
 
+    def company_enrich_query(
+        self,
+        connection_id: str,
+        *,
+        operation: str,
+        body: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        query: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> CompanyEnrichResult:
+        """Run one CompanyEnrich operation through a saved connection.
+
+        Spends the connected account's CompanyEnrich credits and changes no
+        contact. Requires the ``INTEGRATIONS`` permission.
+
+        Args:
+            connection_id: The CompanyEnrich connection.
+            operation: ``enrich_company``, ``search_companies``,
+                ``similar_companies``, ``search_people``, ``lookup_person``,
+                ``workforce``, ``enrich_company_properties``,
+                ``enrich_companies_batch``, ``get_company``, ``get_person``,
+                ``count_companies`` or ``count_similar``.
+            body: The provider's JSON body fields, in its own spelling
+                (``pageSize``, ``companyFilter``); filters go directly here.
+            query: The provider's URL parameters, such as ``domain``, ``id``
+                or ``expand``.
+        """
+        return self._post(
+            f"/integrations/companyenrich/{connection_id}/query",
+            cast_to=CompanyEnrichResult,
+            body=drop_not_given(
+                {
+                    "operation": operation,
+                    "body": NOT_GIVEN if isinstance(body, NotGiven) else dict(body),
+                    "query": (
+                        NOT_GIVEN if isinstance(query, NotGiven) else dict(query)
+                    ),
+                }
+            ),
+            options=options,
+        )
+
+    def company_enrich_contact(
+        self,
+        connection_id: str,
+        *,
+        contact_id: str,
+        kind: str,
+        overwrite: NotGivenOr[bool] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> CompanyEnrichContactResult:
+        """Enrich one existing contact with CompanyEnrich.
+
+        The lookup uses the contact's own email (``person``) or company
+        domain (``company``); no contact is created. Can spend provider
+        credits even when saving fails afterwards. Requires the
+        ``INTEGRATIONS`` and ``WRITE_CONTACTS`` permissions.
+
+        Args:
+            connection_id: The CompanyEnrich connection.
+            contact_id: The contact to enrich.
+            kind: ``person`` or ``company``.
+            overwrite: Replace mapped fields that already have a value
+                (only with a nonempty provider value). By default only blank
+                fields are filled.
+        """
+        return self._post(
+            f"/integrations/companyenrich/{connection_id}/enrich-contact",
+            cast_to=CompanyEnrichContactResult,
+            body=drop_not_given(
+                {"contact_id": contact_id, "kind": kind, "overwrite": overwrite}
+            ),
+            options=options,
+        )
+
     def bookings(
         self, *, options: RequestOptions | None = None
     ) -> SyncCursorPage[IntegrationBooking]:
@@ -1071,6 +1171,80 @@ class AsyncIntegrations(AsyncAPIResource):
                         NOT_GIVEN if isinstance(events, NotGiven) else list(events)
                     ),
                 }
+            ),
+            options=options,
+        )
+
+    async def company_enrich_query(
+        self,
+        connection_id: str,
+        *,
+        operation: str,
+        body: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        query: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> CompanyEnrichResult:
+        """Run one CompanyEnrich operation through a saved connection.
+
+        Spends the connected account's CompanyEnrich credits and changes no
+        contact. Requires the ``INTEGRATIONS`` permission.
+
+        Args:
+            connection_id: The CompanyEnrich connection.
+            operation: ``enrich_company``, ``search_companies``,
+                ``similar_companies``, ``search_people``, ``lookup_person``,
+                ``workforce``, ``enrich_company_properties``,
+                ``enrich_companies_batch``, ``get_company``, ``get_person``,
+                ``count_companies`` or ``count_similar``.
+            body: The provider's JSON body fields, in its own spelling
+                (``pageSize``, ``companyFilter``); filters go directly here.
+            query: The provider's URL parameters, such as ``domain``, ``id``
+                or ``expand``.
+        """
+        return await self._post(
+            f"/integrations/companyenrich/{connection_id}/query",
+            cast_to=CompanyEnrichResult,
+            body=drop_not_given(
+                {
+                    "operation": operation,
+                    "body": NOT_GIVEN if isinstance(body, NotGiven) else dict(body),
+                    "query": (
+                        NOT_GIVEN if isinstance(query, NotGiven) else dict(query)
+                    ),
+                }
+            ),
+            options=options,
+        )
+
+    async def company_enrich_contact(
+        self,
+        connection_id: str,
+        *,
+        contact_id: str,
+        kind: str,
+        overwrite: NotGivenOr[bool] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> CompanyEnrichContactResult:
+        """Enrich one existing contact with CompanyEnrich.
+
+        The lookup uses the contact's own email (``person``) or company
+        domain (``company``); no contact is created. Can spend provider
+        credits even when saving fails afterwards. Requires the
+        ``INTEGRATIONS`` and ``WRITE_CONTACTS`` permissions.
+
+        Args:
+            connection_id: The CompanyEnrich connection.
+            contact_id: The contact to enrich.
+            kind: ``person`` or ``company``.
+            overwrite: Replace mapped fields that already have a value
+                (only with a nonempty provider value). By default only blank
+                fields are filled.
+        """
+        return await self._post(
+            f"/integrations/companyenrich/{connection_id}/enrich-contact",
+            cast_to=CompanyEnrichContactResult,
+            body=drop_not_given(
+                {"contact_id": contact_id, "kind": kind, "overwrite": overwrite}
             ),
             options=options,
         )
