@@ -44,9 +44,12 @@ gateway = AsyncGatewayClient(token="wmbly_...")
 
 If the token is missing, invalid, or lacks the required scope, the gateway
 refuses the upgrade with HTTP 403 and a JSON body `{code, reason}`. The client
-raises `FatalDisconnect` with `code` and the server's `reason` in its message
-(see [Fatal vs. transient failures](#fatal-vs-transient-failures)). A rate
-limit (4007) or connection cap (4009) refusal is retried after `retry_after_ms`.
+raises `FatalDisconnect`: its `code` attribute holds the refusal code, and its
+message carries the HTTP status and the server's `reason` (see
+[Fatal vs. transient failures](#fatal-vs-transient-failures)). A rate limit
+(4007) or connection cap (4009) refusal is retried after about
+`retry_after_ms`; like every reconnect delay it is jittered by up to 25% either
+way, so the retry can come slightly before the hint.
 
 A failed `subscribe()` raises `GatewayPushError`, whose `code` and `reason`
 attributes carry the structured refusal (for example `4010` and

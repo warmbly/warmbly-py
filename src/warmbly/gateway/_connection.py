@@ -118,6 +118,24 @@ def _flatten_group(
             yield exc
 
 
+def _retry_hint(ms: object) -> float | None:
+    """Seconds from a server ``retry_after_ms`` hint, or ``None`` if unusable.
+
+    Only a positive, finite number counts. An integer too large for a float
+    (``10**400``) is ignored rather than raised, so the reconnect loop falls
+    back to its own backoff.
+    """
+    if not isinstance(ms, (int, float)) or isinstance(ms, bool):
+        return None
+    try:
+        value = float(ms)
+    except OverflowError:
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value / 1000.0
+
+
 class _SameOriginConnect(connect):
     """``connect`` that never follows a handshake redirect to another origin.
 
@@ -417,15 +435,7 @@ class AsyncGatewayClient:
         if isinstance(reason, str) and reason:
             message = f"{message}: {reason}"
         if code in _BACKPRESSURE_CODES:
-            ms = data.get("retry_after_ms")
-            retry_after: float | None = None
-            if (
-                isinstance(ms, (int, float))
-                and not isinstance(ms, bool)
-                and math.isfinite(ms)
-                and ms > 0
-            ):
-                retry_after = float(ms) / 1000.0
+            retry_after = _retry_hint(data.get("retry_after_ms"))
             return _RetryableRefusal(message, retry_after=retry_after)
         return FatalDisconnect(message, code=code)
 
@@ -732,9 +742,7 @@ class AsyncGatewayClient:
         except (ValueError, TypeError):
             return None
         if isinstance(data, dict):
-            ms = data.get("retry_after_ms")
-            if isinstance(ms, (int, float)):
-                return float(ms) / 1000.0
+            return _retry_hint(data.get("retry_after_ms"))
         return None
 
     # -- frame routing -----------------------------------------------------

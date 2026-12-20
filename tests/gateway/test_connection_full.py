@@ -1642,3 +1642,10 @@ async def test_run_forever_awaits_existing_supervisor(
     with contextlib.suppress(asyncio.CancelledError, GatewayError, FatalDisconnect):
         await asyncio.wait_for(runner, timeout=_TIMEOUT)
     assert runner.done()
+
+
+def test_extract_retry_after_ignores_unusable_hints() -> None:
+    for bad in ("-5", "0", "Infinity", "1" + "0" * 400):
+        reason = '{"retry_after_ms": ' + bad + "}"
+        exc = _closed(Close(4007, reason), None)
+        assert AsyncGatewayClient._extract_retry_after(exc) is None

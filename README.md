@@ -232,7 +232,8 @@ permissions.
 query = client.social.parse_url(url=linkedin_search_url).query or {}
 page = client.social.search(query=query, limit=25)
 keys = [hit.key for hit in page.data if hit.key and hit.warmbly and hit.warmbly.outreach == "none"]
-client.social.import_leads(query=query, keys=keys, campaign_ids=[campaign_id])
+if keys:
+    client.social.import_leads(query=query, keys=keys, campaign_ids=[campaign_id])
 ```
 
 The clients cover what an API key or OAuth token can reach. Routes that need a

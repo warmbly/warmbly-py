@@ -13,8 +13,9 @@ all take arrays, and the AI research endpoints charge credits.
 from __future__ import annotations
 
 import json as _json
+import uuid
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from .._models import BaseModel
 from .._pagination import AsyncPaginator, SyncCursorPage
@@ -58,6 +59,21 @@ __all__ = [
     "LeadHold",
     "ResearchBatchQueued",
 ]
+
+
+def _keyed(options: RequestOptions | None) -> RequestOptions:
+    """Send an ``Idempotency-Key`` on the ``DELETE`` that removes a selection.
+
+    The delete is resent on a transient failure; with a key the server replays
+    the first answer instead of deleting contacts that started matching a
+    select-all filter in between. A key the caller set is kept.
+    """
+    merged = cast(RequestOptions, dict(options or {}))
+    headers: dict[str, Any] = dict(merged.get("headers") or {})
+    if not any(k.lower() == "idempotency-key" for k in headers):
+        headers["Idempotency-Key"] = merged.get("idempotency_key") or str(uuid.uuid4())
+    merged["headers"] = headers
+    return merged
 
 
 class ContactOutreach(BaseModel):
@@ -1091,7 +1107,9 @@ class Contacts(SyncAPIResource):
         """Delete many contacts at once.
 
         Name the contacts by id, or by a search with *select_all* (up to
-        250000 contacts).
+        250000 contacts). The call carries an ``Idempotency-Key``, so a retry
+        after a lost answer replays the first deletion rather than deleting
+        contacts that began to match *filters* since.
 
         Permissions: ``BULK_CONTACTS``.
 
@@ -1123,7 +1141,7 @@ class Contacts(SyncAPIResource):
             "/contacts",
             cast_to=ContactDeleted,
             body=body,
-            options=options,
+            options=_keyed(options),
         )
 
     # -- background imports --------------------------------------------------
@@ -2088,7 +2106,9 @@ class AsyncContacts(AsyncAPIResource):
         """Delete many contacts at once.
 
         Name the contacts by id, or by a search with *select_all* (up to
-        250000 contacts).
+        250000 contacts). The call carries an ``Idempotency-Key``, so a retry
+        after a lost answer replays the first deletion rather than deleting
+        contacts that began to match *filters* since.
 
         Permissions: ``BULK_CONTACTS``.
 
@@ -2120,7 +2140,7 @@ class AsyncContacts(AsyncAPIResource):
             "/contacts",
             cast_to=ContactDeleted,
             body=body,
-            options=options,
+            options=_keyed(options),
         )
 
     # -- background imports --------------------------------------------------

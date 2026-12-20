@@ -525,6 +525,7 @@ def test_lookup_and_selection_sync(client: Warmbly) -> None:
     client.contacts.bulk_delete(["c1"])
     assert json.loads(_last(delete).content) == ["c1"]
     client.contacts.bulk_delete(select_all=True, filters={"query": "x"}, exclude=["c2"])
+    assert _last(delete).headers.get("Idempotency-Key")
     assert json.loads(_last(delete).content) == {
         "contacts": [],
         "all": True,
@@ -538,6 +539,10 @@ def test_lookup_and_selection_sync(client: Warmbly) -> None:
     }
     client.contacts.bulk_delete(["c1"], select_all=True)
     assert json.loads(_last(delete).content) == {"contacts": ["c1"], "all": True}
+    client.contacts.bulk_delete(
+        select_all=True, options={"headers": {"idempotency-key": "mine"}}
+    )
+    assert _last(delete).headers["Idempotency-Key"] == "mine"
 
     update = respx.patch(f"{BASE_URL}/contacts/{CONTACT_ID}").mock(
         return_value=httpx.Response(200, json={"id": CONTACT_ID})
@@ -585,6 +590,7 @@ async def test_lookup_and_selection_async(aclient: AsyncWarmbly) -> None:
     await aclient.contacts.bulk_delete(["c1"])
     assert json.loads(_last(delete).content) == ["c1"]
     await aclient.contacts.bulk_delete(select_all=True, filters={"query": "x"})
+    assert _last(delete).headers.get("Idempotency-Key")
     assert json.loads(_last(delete).content) == {
         "contacts": [],
         "all": True,

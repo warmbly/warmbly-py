@@ -159,7 +159,6 @@ except APIStatusError as exc:
 | `.body` | `APIError` | Parsed JSON body (`dict`), or raw text, or `None`. |
 | `.code` | `APIError` | The `code` field from the error envelope, if present. |
 | `.retry_after` | `RateLimitError` | Seconds to wait before retrying (`float \| None`). |
-
 | `.reason` | `APIError` | The optional finer `reason` key some codes carry, if present. |
 
 Named constants for the documented codes live on
