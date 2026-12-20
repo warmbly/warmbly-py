@@ -23,6 +23,7 @@ from .._pagination import AsyncPaginator, SyncCursorPage
 from .._resource import AsyncAPIResource, SyncAPIResource
 from .._types import NOT_GIVEN, NotGiven, NotGivenOr, RequestOptions
 from .._utils import drop_not_given
+from .emails import BulkMailboxResponse
 from .forms import CampaignFormStats
 from .placement import (
     PlacementMonitorDeleted,
@@ -1887,15 +1888,120 @@ class Campaigns(SyncAPIResource):
         )
 
     def create_step(
-        self, campaign_id: str, *, options: RequestOptions | None = None
+        self,
+        campaign_id: str,
+        *,
+        name: NotGivenOr[str] = NOT_GIVEN,
+        subject: NotGivenOr[str] = NOT_GIVEN,
+        body_html: NotGivenOr[str] = NOT_GIVEN,
+        body_plain: NotGivenOr[str] = NOT_GIVEN,
+        body_sync: NotGivenOr[bool] = NOT_GIVEN,
+        body_code: NotGivenOr[bool] = NOT_GIVEN,
+        thread_reply: NotGivenOr[bool] = NOT_GIVEN,
+        wait_after: NotGivenOr[int] = NOT_GIVEN,
+        kind: NotGivenOr[str] = NOT_GIVEN,
+        action: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        conditions: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        options: RequestOptions | None = None,
     ) -> CampaignStep:
-        """Append a blank step to a campaign's sequence.
+        """Add a step to a campaign's sequence, detached from the others.
 
-        Takes no body: the step is created empty and then filled in with
-        :meth:`update_step`.
+        Takes the same fields as :meth:`update_step`, applied to the new step,
+        so a step can be created with its copy in one call; with none, the
+        step is created blank. A body the update refuses creates nothing. Use
+        :meth:`append_step` to connect the new step to the end of a linear
+        sequence. Requires the ``WRITE_CAMPAIGNS`` permission.
         """
+        body = _step_body(
+            name=name,
+            subject=subject,
+            body_html=body_html,
+            body_plain=body_plain,
+            body_sync=body_sync,
+            body_code=body_code,
+            thread_reply=thread_reply,
+            wait_after=wait_after,
+            kind=kind,
+            action=action,
+            conditions=conditions,
+        )
         return self._post(
-            f"/campaigns/{campaign_id}/steps", cast_to=CampaignStep, options=options
+            f"/campaigns/{campaign_id}/steps",
+            cast_to=CampaignStep,
+            body=body or None,
+            options=options,
+        )
+
+    def append_step(
+        self,
+        campaign_id: str,
+        *,
+        name: NotGivenOr[str] = NOT_GIVEN,
+        subject: NotGivenOr[str] = NOT_GIVEN,
+        body_html: NotGivenOr[str] = NOT_GIVEN,
+        body_plain: NotGivenOr[str] = NOT_GIVEN,
+        body_sync: NotGivenOr[bool] = NOT_GIVEN,
+        body_code: NotGivenOr[bool] = NOT_GIVEN,
+        thread_reply: NotGivenOr[bool] = NOT_GIVEN,
+        wait_after: NotGivenOr[int] = NOT_GIVEN,
+        kind: NotGivenOr[str] = NOT_GIVEN,
+        action: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        conditions: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> CampaignStep:
+        """Add a step to the end of a linear sequence and connect it.
+
+        Creating the step and connecting the previous one happen together.
+        The first step needs no predecessor. An active campaign, an explicit
+        stop, a branch or disconnected steps answer ``409`` without creating
+        anything: pause an active campaign first, and for a branching
+        sequence use :meth:`create_step`. Takes the same fields as
+        :meth:`update_step`. Requires the ``WRITE_CAMPAIGNS`` permission.
+        """
+        body = _step_body(
+            name=name,
+            subject=subject,
+            body_html=body_html,
+            body_plain=body_plain,
+            body_sync=body_sync,
+            body_code=body_code,
+            thread_reply=thread_reply,
+            wait_after=wait_after,
+            kind=kind,
+            action=action,
+            conditions=conditions,
+        )
+        return self._post(
+            f"/campaigns/{campaign_id}/steps/append",
+            cast_to=CampaignStep,
+            body=body or None,
+            options=options,
+        )
+
+    def reorder_steps(
+        self,
+        campaign_id: str,
+        *,
+        step_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> CampaignStep:
+        """Put the steps of a linear sequence in a new order.
+
+        Each position keeps its wait, so the order changes which step is sent
+        at each point, not when. Only while the campaign is not running and
+        has not sent a step yet. Name every step once; the same request
+        again gives the same result. Answers the step now first. Requires the
+        ``WRITE_CAMPAIGNS`` permission.
+
+        Args:
+            campaign_id: The campaign.
+            step_ids: Every step of the campaign, in the new order.
+        """
+        return self._patch(
+            f"/campaigns/{campaign_id}/steps/reorder",
+            cast_to=CampaignStep,
+            body={"step_ids": list(step_ids)},
+            options=options,
         )
 
     def update_step(
@@ -2327,6 +2433,74 @@ class Campaigns(SyncAPIResource):
             options=options,
         )
 
+    def bulk_start(
+        self,
+        *,
+        campaign_ids: Sequence[str],
+        acknowledge_list_risk: NotGivenOr[bool] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> BulkMailboxResponse:
+        """Start up to 100 campaigns. This dispatches real mail.
+
+        Each campaign goes through the single :meth:`start` path, and one
+        failing does not stop the others: read ``failed`` and the per-row
+        ``code``. Requires the ``SEND_CAMPAIGNS`` and ``BULK_CAMPAIGNS``
+        permissions.
+
+        Args:
+            campaign_ids: The campaigns, 1 to 100.
+            acknowledge_list_risk: Applied to every campaign, as on a single
+                start.
+        """
+        return self._post(
+            "/campaigns/bulk/start",
+            cast_to=BulkMailboxResponse,
+            body=drop_not_given(
+                {
+                    "campaign_ids": list(campaign_ids),
+                    "acknowledge_list_risk": acknowledge_list_risk,
+                }
+            ),
+            options=options,
+        )
+
+    def bulk_stop(
+        self,
+        *,
+        campaign_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> BulkMailboxResponse:
+        """Stop up to 100 campaigns, with a result per campaign.
+
+        Stopping sets a state, so a retry converges. Requires the
+        ``SEND_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+        """
+        return self._post(
+            "/campaigns/bulk/stop",
+            cast_to=BulkMailboxResponse,
+            body={"campaign_ids": list(campaign_ids)},
+            options=options,
+        )
+
+    def bulk_delete(
+        self,
+        *,
+        campaign_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> BulkMailboxResponse:
+        """Delete up to 100 campaigns, with a result per campaign.
+
+        A retry without the same idempotency key answers ``not_found`` for
+        campaigns the first attempt removed. Requires the
+        ``WRITE_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+        """
+        return self._post(
+            "/campaigns/bulk/delete",
+            cast_to=BulkMailboxResponse,
+            body={"campaign_ids": list(campaign_ids)},
+            options=options,
+        )
+
     def logs(
         self,
         campaign_id: str,
@@ -2471,6 +2645,55 @@ class Campaigns(SyncAPIResource):
         return self._post(
             f"/campaigns/{campaign_id}/leads/{contact_id}/resume",
             cast_to=CampaignLeadHold,
+            options=options,
+        )
+
+    def bulk_pause_leads(
+        self,
+        campaign_id: str,
+        *,
+        contact_ids: Sequence[str],
+        until: NotGivenOr[str | None] = NOT_GIVEN,
+        reason: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> BulkMailboxResponse:
+        """Hold up to 500 leads of one campaign, with a result per lead.
+
+        Each lead goes through :meth:`pause_lead`; a contact that is not a
+        lead of the campaign answers ``not_found`` in its row. The hold is
+        absolute, so a retry lands on the same rows. Requires the
+        ``WRITE_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+
+        Args:
+            campaign_id: The campaign.
+            contact_ids: The leads, 1 to 500.
+            until: RFC 3339 time the holds lift, or ``None`` for no end.
+            reason: A note shown next to each hold.
+        """
+        return self._post(
+            f"/campaigns/{campaign_id}/leads/bulk/pause",
+            cast_to=BulkMailboxResponse,
+            body=drop_not_given(
+                {"contact_ids": list(contact_ids), "until": until, "reason": reason}
+            ),
+            options=options,
+        )
+
+    def bulk_resume_leads(
+        self,
+        campaign_id: str,
+        *,
+        contact_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> BulkMailboxResponse:
+        """Lift the hold on up to 500 leads of one campaign.
+
+        Requires the ``WRITE_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+        """
+        return self._post(
+            f"/campaigns/{campaign_id}/leads/bulk/resume",
+            cast_to=BulkMailboxResponse,
+            body={"contact_ids": list(contact_ids)},
             options=options,
         )
 
@@ -3570,15 +3793,120 @@ class AsyncCampaigns(AsyncAPIResource):
         )
 
     async def create_step(
-        self, campaign_id: str, *, options: RequestOptions | None = None
+        self,
+        campaign_id: str,
+        *,
+        name: NotGivenOr[str] = NOT_GIVEN,
+        subject: NotGivenOr[str] = NOT_GIVEN,
+        body_html: NotGivenOr[str] = NOT_GIVEN,
+        body_plain: NotGivenOr[str] = NOT_GIVEN,
+        body_sync: NotGivenOr[bool] = NOT_GIVEN,
+        body_code: NotGivenOr[bool] = NOT_GIVEN,
+        thread_reply: NotGivenOr[bool] = NOT_GIVEN,
+        wait_after: NotGivenOr[int] = NOT_GIVEN,
+        kind: NotGivenOr[str] = NOT_GIVEN,
+        action: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        conditions: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        options: RequestOptions | None = None,
     ) -> CampaignStep:
-        """Append a blank step to a campaign's sequence.
+        """Add a step to a campaign's sequence, detached from the others.
 
-        Takes no body: the step is created empty and then filled in with
-        :meth:`update_step`.
+        Takes the same fields as :meth:`update_step`, applied to the new step,
+        so a step can be created with its copy in one call; with none, the
+        step is created blank. A body the update refuses creates nothing. Use
+        :meth:`append_step` to connect the new step to the end of a linear
+        sequence. Requires the ``WRITE_CAMPAIGNS`` permission.
         """
+        body = _step_body(
+            name=name,
+            subject=subject,
+            body_html=body_html,
+            body_plain=body_plain,
+            body_sync=body_sync,
+            body_code=body_code,
+            thread_reply=thread_reply,
+            wait_after=wait_after,
+            kind=kind,
+            action=action,
+            conditions=conditions,
+        )
         return await self._post(
-            f"/campaigns/{campaign_id}/steps", cast_to=CampaignStep, options=options
+            f"/campaigns/{campaign_id}/steps",
+            cast_to=CampaignStep,
+            body=body or None,
+            options=options,
+        )
+
+    async def append_step(
+        self,
+        campaign_id: str,
+        *,
+        name: NotGivenOr[str] = NOT_GIVEN,
+        subject: NotGivenOr[str] = NOT_GIVEN,
+        body_html: NotGivenOr[str] = NOT_GIVEN,
+        body_plain: NotGivenOr[str] = NOT_GIVEN,
+        body_sync: NotGivenOr[bool] = NOT_GIVEN,
+        body_code: NotGivenOr[bool] = NOT_GIVEN,
+        thread_reply: NotGivenOr[bool] = NOT_GIVEN,
+        wait_after: NotGivenOr[int] = NOT_GIVEN,
+        kind: NotGivenOr[str] = NOT_GIVEN,
+        action: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        conditions: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> CampaignStep:
+        """Add a step to the end of a linear sequence and connect it.
+
+        Creating the step and connecting the previous one happen together.
+        The first step needs no predecessor. An active campaign, an explicit
+        stop, a branch or disconnected steps answer ``409`` without creating
+        anything: pause an active campaign first, and for a branching
+        sequence use :meth:`create_step`. Takes the same fields as
+        :meth:`update_step`. Requires the ``WRITE_CAMPAIGNS`` permission.
+        """
+        body = _step_body(
+            name=name,
+            subject=subject,
+            body_html=body_html,
+            body_plain=body_plain,
+            body_sync=body_sync,
+            body_code=body_code,
+            thread_reply=thread_reply,
+            wait_after=wait_after,
+            kind=kind,
+            action=action,
+            conditions=conditions,
+        )
+        return await self._post(
+            f"/campaigns/{campaign_id}/steps/append",
+            cast_to=CampaignStep,
+            body=body or None,
+            options=options,
+        )
+
+    async def reorder_steps(
+        self,
+        campaign_id: str,
+        *,
+        step_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> CampaignStep:
+        """Put the steps of a linear sequence in a new order.
+
+        Each position keeps its wait, so the order changes which step is sent
+        at each point, not when. Only while the campaign is not running and
+        has not sent a step yet. Name every step once; the same request
+        again gives the same result. Answers the step now first. Requires the
+        ``WRITE_CAMPAIGNS`` permission.
+
+        Args:
+            campaign_id: The campaign.
+            step_ids: Every step of the campaign, in the new order.
+        """
+        return await self._patch(
+            f"/campaigns/{campaign_id}/steps/reorder",
+            cast_to=CampaignStep,
+            body={"step_ids": list(step_ids)},
+            options=options,
         )
 
     async def update_step(
@@ -4010,6 +4338,74 @@ class AsyncCampaigns(AsyncAPIResource):
             options=options,
         )
 
+    async def bulk_start(
+        self,
+        *,
+        campaign_ids: Sequence[str],
+        acknowledge_list_risk: NotGivenOr[bool] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> BulkMailboxResponse:
+        """Start up to 100 campaigns. This dispatches real mail.
+
+        Each campaign goes through the single :meth:`start` path, and one
+        failing does not stop the others: read ``failed`` and the per-row
+        ``code``. Requires the ``SEND_CAMPAIGNS`` and ``BULK_CAMPAIGNS``
+        permissions.
+
+        Args:
+            campaign_ids: The campaigns, 1 to 100.
+            acknowledge_list_risk: Applied to every campaign, as on a single
+                start.
+        """
+        return await self._post(
+            "/campaigns/bulk/start",
+            cast_to=BulkMailboxResponse,
+            body=drop_not_given(
+                {
+                    "campaign_ids": list(campaign_ids),
+                    "acknowledge_list_risk": acknowledge_list_risk,
+                }
+            ),
+            options=options,
+        )
+
+    async def bulk_stop(
+        self,
+        *,
+        campaign_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> BulkMailboxResponse:
+        """Stop up to 100 campaigns, with a result per campaign.
+
+        Stopping sets a state, so a retry converges. Requires the
+        ``SEND_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+        """
+        return await self._post(
+            "/campaigns/bulk/stop",
+            cast_to=BulkMailboxResponse,
+            body={"campaign_ids": list(campaign_ids)},
+            options=options,
+        )
+
+    async def bulk_delete(
+        self,
+        *,
+        campaign_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> BulkMailboxResponse:
+        """Delete up to 100 campaigns, with a result per campaign.
+
+        A retry without the same idempotency key answers ``not_found`` for
+        campaigns the first attempt removed. Requires the
+        ``WRITE_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+        """
+        return await self._post(
+            "/campaigns/bulk/delete",
+            cast_to=BulkMailboxResponse,
+            body={"campaign_ids": list(campaign_ids)},
+            options=options,
+        )
+
     def logs(
         self,
         campaign_id: str,
@@ -4154,6 +4550,55 @@ class AsyncCampaigns(AsyncAPIResource):
         return await self._post(
             f"/campaigns/{campaign_id}/leads/{contact_id}/resume",
             cast_to=CampaignLeadHold,
+            options=options,
+        )
+
+    async def bulk_pause_leads(
+        self,
+        campaign_id: str,
+        *,
+        contact_ids: Sequence[str],
+        until: NotGivenOr[str | None] = NOT_GIVEN,
+        reason: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> BulkMailboxResponse:
+        """Hold up to 500 leads of one campaign, with a result per lead.
+
+        Each lead goes through :meth:`pause_lead`; a contact that is not a
+        lead of the campaign answers ``not_found`` in its row. The hold is
+        absolute, so a retry lands on the same rows. Requires the
+        ``WRITE_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+
+        Args:
+            campaign_id: The campaign.
+            contact_ids: The leads, 1 to 500.
+            until: RFC 3339 time the holds lift, or ``None`` for no end.
+            reason: A note shown next to each hold.
+        """
+        return await self._post(
+            f"/campaigns/{campaign_id}/leads/bulk/pause",
+            cast_to=BulkMailboxResponse,
+            body=drop_not_given(
+                {"contact_ids": list(contact_ids), "until": until, "reason": reason}
+            ),
+            options=options,
+        )
+
+    async def bulk_resume_leads(
+        self,
+        campaign_id: str,
+        *,
+        contact_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> BulkMailboxResponse:
+        """Lift the hold on up to 500 leads of one campaign.
+
+        Requires the ``WRITE_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+        """
+        return await self._post(
+            f"/campaigns/{campaign_id}/leads/bulk/resume",
+            cast_to=BulkMailboxResponse,
+            body={"contact_ids": list(contact_ids)},
             options=options,
         )
 

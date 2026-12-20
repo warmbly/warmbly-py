@@ -30,7 +30,8 @@ class OutreachSettings(BaseModel):
     """The organization's outreach settings.
 
     Each attribute is one branch of the settings tree: bounce handling, task
-    reliability, A/B defaults, reply-intent keywords, send-time optimization,
+    reliability, A/B defaults, reply-intent keywords, automatic inbox tagging
+    (``inbox_tagging``), send-time optimization,
     preflight checks, the workspace opt-out footer, which dashboard panels
     are shown, and ``external_warmup``: warmup that another service sends
     through the workspace's mailboxes, kept out of the inbox when
@@ -42,6 +43,7 @@ class OutreachSettings(BaseModel):
     task_reliability: dict[str, Any] | None = None
     ab_testing: dict[str, Any] | None = None
     reply_intent: dict[str, Any] | None = None
+    inbox_tagging: dict[str, Any] | None = None
     send_time_optimization: dict[str, Any] | None = None
     preflight: dict[str, Any] | None = None
     unsubscribe: dict[str, Any] | None = None
@@ -65,11 +67,13 @@ class Outreach(SyncAPIResource):
         settings: Mapping[str, Any],
         options: RequestOptions | None = None,
     ) -> None:
-        """Replace the organization's outreach settings.
+        """Change the organization's outreach settings.
 
-        This is a whole-document write, not a merge: read
-        :meth:`settings` first, change the branch you care about, and send the
-        result back.
+        Nested objects merge with the saved values, fields you leave out stay
+        as they are, and arrays replace the saved lists. An unknown setting
+        answers ``400`` without saving. Requires the ``WRITE_CAMPAIGNS``
+        permission. See :meth:`merge_settings` for the same write on a path
+        older servers refuse.
 
         Args:
             settings: The full settings tree. The ``unsubscribe`` branch is the
@@ -80,6 +84,27 @@ class Outreach(SyncAPIResource):
         """
         return self._patch(
             "/outreach/settings",
+            cast_to=type(None),
+            body={"settings": dict(settings)},
+            options=options,
+        )
+
+    def merge_settings(
+        self,
+        *,
+        settings: Mapping[str, Any],
+        options: RequestOptions | None = None,
+    ) -> None:
+        """Merge a partial change into the organization's outreach settings.
+
+        The same merge as :meth:`update_settings`, on a path a server without
+        merge support rejects, so a partial change is never taken for the
+        whole tree. Use it for partial edits, for example
+        ``{"inbox_tagging": {"hold_on_not_now": True}}``. Requires the
+        ``WRITE_CAMPAIGNS`` permission.
+        """
+        return self._patch(
+            "/outreach/settings/merge",
             cast_to=type(None),
             body={"settings": dict(settings)},
             options=options,
@@ -103,11 +128,13 @@ class AsyncOutreach(AsyncAPIResource):
         settings: Mapping[str, Any],
         options: RequestOptions | None = None,
     ) -> None:
-        """Replace the organization's outreach settings.
+        """Change the organization's outreach settings.
 
-        This is a whole-document write, not a merge: read
-        :meth:`settings` first, change the branch you care about, and send the
-        result back.
+        Nested objects merge with the saved values, fields you leave out stay
+        as they are, and arrays replace the saved lists. An unknown setting
+        answers ``400`` without saving. Requires the ``WRITE_CAMPAIGNS``
+        permission. See :meth:`merge_settings` for the same write on a path
+        older servers refuse.
 
         Args:
             settings: The full settings tree. The ``unsubscribe`` branch is the
@@ -118,6 +145,27 @@ class AsyncOutreach(AsyncAPIResource):
         """
         return await self._patch(
             "/outreach/settings",
+            cast_to=type(None),
+            body={"settings": dict(settings)},
+            options=options,
+        )
+
+    async def merge_settings(
+        self,
+        *,
+        settings: Mapping[str, Any],
+        options: RequestOptions | None = None,
+    ) -> None:
+        """Merge a partial change into the organization's outreach settings.
+
+        The same merge as :meth:`update_settings`, on a path a server without
+        merge support rejects, so a partial change is never taken for the
+        whole tree. Use it for partial edits, for example
+        ``{"inbox_tagging": {"hold_on_not_now": True}}``. Requires the
+        ``WRITE_CAMPAIGNS`` permission.
+        """
+        return await self._patch(
+            "/outreach/settings/merge",
             cast_to=type(None),
             body={"settings": dict(settings)},
             options=options,

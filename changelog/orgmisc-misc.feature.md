@@ -1,0 +1,1 @@
+Added `contacts.retrieve_email` to read one email a campaign sent a contact, `unibox.waiting_on_me` for Inbox conversations waiting on your reply, and `outreach.merge_settings` for partial outreach settings edits. `OutreachSettings` gains `inbox_tagging`.

@@ -210,7 +210,7 @@ Each API group hangs off the client as an attribute:
 | **Audience** | `contacts`, `segments`, `forms`, `leads`, `migrations`, `folders`, `tags`, `categories` |
 | **Inbox & CRM** | `unibox`, `crm`, `meetings`, `automations`, `lead_sync`, `salesforce`, `apollo` |
 | **Insight** | `analytics`, `reports`, `advisor`, `audit_logs`, `tasks` |
-| **Platform** | `me`, `api_keys`, `oauth_applications`, `teams`, `webhooks`, `integrations`, `plans`, `timezones` |
+| **Platform** | `me`, `api_keys`, `oauth_applications`, `members`, `teams`, `webhooks`, `integrations`, `plans`, `timezones` |
 | **Agency** | `agency` (agency API keys only) |
 | **AI** | `ai_skills`, `ai_tools` |
 

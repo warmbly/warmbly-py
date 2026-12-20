@@ -133,6 +133,13 @@ LinkedIn for leads to import into contacts.
 
 ::: warmbly.resources.meetings.Meetings
 
+## Members
+
+The workspace's members, custom roles and pending invitations, and which
+campaigns, folders and mailboxes a restricted member can reach.
+
+::: warmbly.resources.members.Members
+
 ## Teams
 
 ::: warmbly.resources.teams.Teams

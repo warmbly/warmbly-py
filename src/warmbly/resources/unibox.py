@@ -569,6 +569,63 @@ class Unibox(SyncAPIResource):
             options=options,
         )
 
+    def waiting_on_me(
+        self,
+        *,
+        limit: NotGivenOr[int] = NOT_GIVEN,
+        cursor: NotGivenOr[str] = NOT_GIVEN,
+        email_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        unseen: NotGivenOr[bool] = NOT_GIVEN,
+        snoozed: NotGivenOr[str] = NOT_GIVEN,
+        agent_drafts: NotGivenOr[bool] = NOT_GIVEN,
+        uncategorized: NotGivenOr[bool] = NOT_GIVEN,
+        category_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        tag_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        automated: NotGivenOr[bool] = NOT_GIVEN,
+        campaign_id: NotGivenOr[str] = NOT_GIVEN,
+        contact_id: NotGivenOr[str] = NOT_GIVEN,
+        since: NotGivenOr[str] = NOT_GIVEN,
+        until: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> SyncCursorPage[MessagePreview]:
+        """List Inbox conversations waiting on your reply (auto-paginating).
+
+        Conversations whose last Inbox or Sent message came from outside the
+        workspace and that are still in the Inbox. A confirmed reply counts
+        even before its Sent copy syncs. Takes the Inbox and mailbox filters
+        of :meth:`list`; other folders, archived mail, ``direction``,
+        ``awaiting_reply`` and message searches are refused there, so they are
+        not offered here. Requires the ``READ_UNIBOX`` permission.
+        """
+        return self._get_api_list(
+            "/unibox/waiting-on-me",
+            model=MessagePreview,
+            query=_list_query(
+                limit=limit,
+                cursor=cursor,
+                email_ids=email_ids,
+                folder=NOT_GIVEN,
+                direction=NOT_GIVEN,
+                from_=NOT_GIVEN,
+                address=NOT_GIVEN,
+                subject=NOT_GIVEN,
+                unseen=unseen,
+                snoozed=snoozed,
+                awaiting_reply=NOT_GIVEN,
+                agent_drafts=agent_drafts,
+                uncategorized=uncategorized,
+                category_ids=category_ids,
+                tag_ids=tag_ids,
+                automated=automated,
+                include_archived=NOT_GIVEN,
+                campaign_id=campaign_id,
+                contact_id=contact_id,
+                since=since,
+                until=until,
+            ),
+            options=options,
+        )
+
     def retrieve(
         self, message_id: str, *, options: RequestOptions | None = None
     ) -> Message:
@@ -1163,6 +1220,63 @@ class AsyncUnibox(AsyncAPIResource):
                 tag_ids=tag_ids,
                 automated=automated,
                 include_archived=include_archived,
+                campaign_id=campaign_id,
+                contact_id=contact_id,
+                since=since,
+                until=until,
+            ),
+            options=options,
+        )
+
+    def waiting_on_me(
+        self,
+        *,
+        limit: NotGivenOr[int] = NOT_GIVEN,
+        cursor: NotGivenOr[str] = NOT_GIVEN,
+        email_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        unseen: NotGivenOr[bool] = NOT_GIVEN,
+        snoozed: NotGivenOr[str] = NOT_GIVEN,
+        agent_drafts: NotGivenOr[bool] = NOT_GIVEN,
+        uncategorized: NotGivenOr[bool] = NOT_GIVEN,
+        category_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        tag_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        automated: NotGivenOr[bool] = NOT_GIVEN,
+        campaign_id: NotGivenOr[str] = NOT_GIVEN,
+        contact_id: NotGivenOr[str] = NOT_GIVEN,
+        since: NotGivenOr[str] = NOT_GIVEN,
+        until: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> AsyncPaginator[MessagePreview]:
+        """List Inbox conversations waiting on your reply (auto-paginating).
+
+        Conversations whose last Inbox or Sent message came from outside the
+        workspace and that are still in the Inbox. A confirmed reply counts
+        even before its Sent copy syncs. Takes the Inbox and mailbox filters
+        of :meth:`list`; other folders, archived mail, ``direction``,
+        ``awaiting_reply`` and message searches are refused there, so they are
+        not offered here. Requires the ``READ_UNIBOX`` permission.
+        """
+        return self._get_api_list(
+            "/unibox/waiting-on-me",
+            model=MessagePreview,
+            query=_list_query(
+                limit=limit,
+                cursor=cursor,
+                email_ids=email_ids,
+                folder=NOT_GIVEN,
+                direction=NOT_GIVEN,
+                from_=NOT_GIVEN,
+                address=NOT_GIVEN,
+                subject=NOT_GIVEN,
+                unseen=unseen,
+                snoozed=snoozed,
+                awaiting_reply=NOT_GIVEN,
+                agent_drafts=agent_drafts,
+                uncategorized=uncategorized,
+                category_ids=category_ids,
+                tag_ids=tag_ids,
+                automated=automated,
+                include_archived=NOT_GIVEN,
                 campaign_id=campaign_id,
                 contact_id=contact_id,
                 since=since,
