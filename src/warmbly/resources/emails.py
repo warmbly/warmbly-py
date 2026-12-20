@@ -8,11 +8,12 @@ deliverability auth checks, address verification, bulk tagging, and sending a
 one-off email from an account.
 
 Connecting a *new* mailbox through the dashboard's onboarding flow
-(``/v1/emails/onboarding/*``) is session-only and absent here. Partnership plan
-workspaces can instead connect mailboxes with the connect API
-(:meth:`Emails.connect_smtp_imap`, :meth:`Emails.connect_oauth`, sign-in links
-and their own OAuth apps), which needs the ``CONNECT_EMAILS`` permission. Client
-connect links let a client connect mailboxes without an account.
+(``/v1/emails/onboarding/*``) is session-only and absent here. Any workspace
+can instead connect mailboxes with the connect API
+(:meth:`Emails.connect_smtp_imap`, :meth:`Emails.connect_oauth` and sign-in
+links), which needs the ``CONNECT_EMAILS`` permission; registering the
+workspace's own Google or Microsoft OAuth clients stays on the Partnership
+plan. Client connect links let a client connect mailboxes without an account.
 """
 
 from __future__ import annotations
@@ -92,7 +93,8 @@ class EmailAccount(BaseModel):
     ``warmup_placement`` is ``folder``, ``inbox`` or ``archive``; a
     ``warmup_retention_days`` of ``0`` means the instance setting. When
     ``relay_folder_moves`` is on, filing a conversation in the unibox moves it
-    in the mailbox too. ``track_direct_mail`` opts hand-written unibox sends
+    in the mailbox too. ``external_warmup`` is the owner saying another
+    service warms the mailbox (only the Advisor reads it). ``track_direct_mail`` opts hand-written unibox sends
     into open and click tracking. ``warmup_volume_mode`` is ``auto`` (the
     recommended ramp, yielding send slots to a live campaign) or ``manual``
     (the mailbox's own ramp numbers). ``warmup_pool_type`` is the stored pool
@@ -170,6 +172,7 @@ class EmailAccount(BaseModel):
     warmup_retention_days: int | None = None
     timezone: str | None = None
     relay_folder_moves: bool | None = None
+    external_warmup: bool | None = None
     tags: Sequence[str] = []
     last_synced_at: str | None = None
     created_at: str | None = None
@@ -882,6 +885,7 @@ def _update_body(
     warmup_folder: NotGivenOr[str],
     warmup_retention_days: NotGivenOr[int],
     relay_folder_moves: NotGivenOr[bool],
+    external_warmup: NotGivenOr[bool],
 ) -> dict[str, Any]:
     return drop_not_given(
         {
@@ -918,6 +922,7 @@ def _update_body(
             "warmup_folder": warmup_folder,
             "warmup_retention_days": warmup_retention_days,
             "relay_folder_moves": relay_folder_moves,
+            "external_warmup": external_warmup,
         }
     )
 
@@ -1150,6 +1155,7 @@ class Emails(SyncAPIResource):
         warmup_folder: NotGivenOr[str] = NOT_GIVEN,
         warmup_retention_days: NotGivenOr[int] = NOT_GIVEN,
         relay_folder_moves: NotGivenOr[bool] = NOT_GIVEN,
+        external_warmup: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> EmailAccount:
         """Update an account's settings.
@@ -1207,6 +1213,8 @@ class Emails(SyncAPIResource):
             warmup_retention_days: How long warmup mail is kept in the
                 mailbox; ``0`` goes back to the instance setting.
             relay_folder_moves: Move filed conversations in the mailbox too.
+            external_warmup: Mark the mailbox as warmed by another service. Only
+                the Advisor reads it; Warmbly warmup is not changed.
             options: Per-request overrides.
         """
         return self._patch(
@@ -1246,6 +1254,7 @@ class Emails(SyncAPIResource):
                 warmup_folder=warmup_folder,
                 warmup_retention_days=warmup_retention_days,
                 relay_folder_moves=relay_folder_moves,
+                external_warmup=external_warmup,
             ),
             options=options,
         )
@@ -1846,7 +1855,7 @@ class Emails(SyncAPIResource):
             options=options,
         )
 
-    # -- connect API (Partnership plan) ------------------------------------
+    # -- connect API -------------------------------------------------------
 
     def connect_smtp_imap(
         self,
@@ -1861,8 +1870,7 @@ class Emails(SyncAPIResource):
         """Connect one SMTP/IMAP mailbox with its credentials.
 
         The servers are checked before the mailbox is saved. Requires the
-        ``CONNECT_EMAILS`` permission, which only Partnership plan workspaces
-        can use and OAuth apps can never be granted.
+        ``CONNECT_EMAILS`` permission.
 
         Args:
             email: The mailbox address.
@@ -1896,8 +1904,7 @@ class Emails(SyncAPIResource):
 
         Answers with a row per account; one failure does not stop the rest,
         and an account that is already connected is ``skipped``. Requires the
-        ``CONNECT_EMAILS`` permission (Partnership plan only; OAuth apps can
-        never be granted it).
+        ``CONNECT_EMAILS`` permission.
 
         Args:
             accounts: The mailboxes, each ``{"email", "smtp", "imap"}`` plus
@@ -1933,8 +1940,7 @@ class Emails(SyncAPIResource):
         *redirect_uri* (and PKCE *code_verifier*) it was issued for. A mailbox
         the workspace already has gets its token renewed (``renewed`` is
         ``True`` and its warmup is left as it is). Requires the
-        ``CONNECT_EMAILS`` permission (Partnership plan only; OAuth apps can
-        never be granted it).
+        ``CONNECT_EMAILS`` permission.
 
         Args:
             provider: ``"gmail"`` or ``"outlook"``.
@@ -1971,8 +1977,7 @@ class Emails(SyncAPIResource):
         """Hand over up to 50 completed OAuth sign-ins with one warmup setting.
 
         Answers with a row per sign-in (``connected``, ``renewed`` or
-        ``failed``). Requires the ``CONNECT_EMAILS`` permission (Partnership
-        plan only; OAuth apps can never be granted it).
+        ``failed``). Requires the ``CONNECT_EMAILS`` permission.
 
         Args:
             grants: The sign-ins, each shaped like :meth:`connect_oauth`'s
@@ -2004,8 +2009,7 @@ class Emails(SyncAPIResource):
         """Create a single-use sign-in link that connects one mailbox.
 
         The link's ``url`` is in this response only. Requires the
-        ``CONNECT_EMAILS`` permission (Partnership plan only; OAuth apps can
-        never be granted it).
+        ``CONNECT_EMAILS`` permission.
 
         Args:
             provider: ``"gmail"`` or ``"outlook"``.
@@ -2038,7 +2042,7 @@ class Emails(SyncAPIResource):
     ) -> SyncCursorPage[MailboxConnectLink]:
         """List the workspace's sign-in links, newest first (auto-paginating).
 
-        Requires the ``CONNECT_EMAILS`` permission (Partnership plan only).
+        Requires the ``CONNECT_EMAILS`` permission.
 
         Args:
             limit: Links per page, 1 to 100 (default 25).
@@ -2057,7 +2061,7 @@ class Emails(SyncAPIResource):
     ) -> MailboxConnectLink:
         """Retrieve one sign-in link (without its URL).
 
-        Requires the ``CONNECT_EMAILS`` permission (Partnership plan only).
+        Requires the ``CONNECT_EMAILS`` permission.
         """
         return self._get(
             f"/emails/connect/links/{link_id}",
@@ -2071,7 +2075,7 @@ class Emails(SyncAPIResource):
         """Revoke a sign-in link and return it as it now stands.
 
         A link that already connected its mailbox is left as it is. Requires
-        the ``CONNECT_EMAILS`` permission (Partnership plan only).
+        the ``CONNECT_EMAILS`` permission.
         """
         return self._delete(
             f"/emails/connect/links/{link_id}",
@@ -2085,7 +2089,7 @@ class Emails(SyncAPIResource):
         """List the workspace's own Google and Microsoft OAuth clients.
 
         Secrets are never included. Requires the ``CONNECT_EMAILS``
-        permission (OAuth apps can never be granted it).
+        permission (Partnership plan only).
         """
         return self._get(
             "/emails/oauth-apps", cast_to=MailboxOAuthApps, options=options
@@ -2104,8 +2108,7 @@ class Emails(SyncAPIResource):
         """Save the workspace's own OAuth client for a mailbox provider.
 
         Mailboxes then sign in through this client instead of Warmbly's.
-        Requires the ``CONNECT_EMAILS`` permission (Partnership plan only;
-        OAuth apps can never be granted it).
+        Requires the ``CONNECT_EMAILS`` permission (Partnership plan only).
 
         Args:
             provider: ``"gmail"`` or ``"outlook"``.
@@ -2135,7 +2138,7 @@ class Emails(SyncAPIResource):
         """Remove the workspace's own OAuth client for a provider (``204``).
 
         Refused while mailboxes still hold grants it issued. Requires the
-        ``CONNECT_EMAILS`` permission (OAuth apps can never be granted it).
+        ``CONNECT_EMAILS`` permission (Partnership plan only).
 
         Args:
             provider: ``"gmail"`` or ``"outlook"``.
@@ -2384,6 +2387,7 @@ class AsyncEmails(AsyncAPIResource):
         warmup_folder: NotGivenOr[str] = NOT_GIVEN,
         warmup_retention_days: NotGivenOr[int] = NOT_GIVEN,
         relay_folder_moves: NotGivenOr[bool] = NOT_GIVEN,
+        external_warmup: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> EmailAccount:
         """Update an account's settings.
@@ -2441,6 +2445,8 @@ class AsyncEmails(AsyncAPIResource):
             warmup_retention_days: How long warmup mail is kept in the
                 mailbox; ``0`` goes back to the instance setting.
             relay_folder_moves: Move filed conversations in the mailbox too.
+            external_warmup: Mark the mailbox as warmed by another service. Only
+                the Advisor reads it; Warmbly warmup is not changed.
             options: Per-request overrides.
         """
         return await self._patch(
@@ -2480,6 +2486,7 @@ class AsyncEmails(AsyncAPIResource):
                 warmup_folder=warmup_folder,
                 warmup_retention_days=warmup_retention_days,
                 relay_folder_moves=relay_folder_moves,
+                external_warmup=external_warmup,
             ),
             options=options,
         )
@@ -3084,7 +3091,7 @@ class AsyncEmails(AsyncAPIResource):
             options=options,
         )
 
-    # -- connect API (Partnership plan) ------------------------------------
+    # -- connect API -------------------------------------------------------
 
     async def connect_smtp_imap(
         self,
@@ -3099,8 +3106,7 @@ class AsyncEmails(AsyncAPIResource):
         """Connect one SMTP/IMAP mailbox with its credentials.
 
         The servers are checked before the mailbox is saved. Requires the
-        ``CONNECT_EMAILS`` permission, which only Partnership plan workspaces
-        can use and OAuth apps can never be granted.
+        ``CONNECT_EMAILS`` permission.
 
         Args:
             email: The mailbox address.
@@ -3134,8 +3140,7 @@ class AsyncEmails(AsyncAPIResource):
 
         Answers with a row per account; one failure does not stop the rest,
         and an account that is already connected is ``skipped``. Requires the
-        ``CONNECT_EMAILS`` permission (Partnership plan only; OAuth apps can
-        never be granted it).
+        ``CONNECT_EMAILS`` permission.
 
         Args:
             accounts: The mailboxes, each ``{"email", "smtp", "imap"}`` plus
@@ -3171,8 +3176,7 @@ class AsyncEmails(AsyncAPIResource):
         *redirect_uri* (and PKCE *code_verifier*) it was issued for. A mailbox
         the workspace already has gets its token renewed (``renewed`` is
         ``True`` and its warmup is left as it is). Requires the
-        ``CONNECT_EMAILS`` permission (Partnership plan only; OAuth apps can
-        never be granted it).
+        ``CONNECT_EMAILS`` permission.
 
         Args:
             provider: ``"gmail"`` or ``"outlook"``.
@@ -3209,8 +3213,7 @@ class AsyncEmails(AsyncAPIResource):
         """Hand over up to 50 completed OAuth sign-ins with one warmup setting.
 
         Answers with a row per sign-in (``connected``, ``renewed`` or
-        ``failed``). Requires the ``CONNECT_EMAILS`` permission (Partnership
-        plan only; OAuth apps can never be granted it).
+        ``failed``). Requires the ``CONNECT_EMAILS`` permission.
 
         Args:
             grants: The sign-ins, each shaped like :meth:`connect_oauth`'s
@@ -3242,8 +3245,7 @@ class AsyncEmails(AsyncAPIResource):
         """Create a single-use sign-in link that connects one mailbox.
 
         The link's ``url`` is in this response only. Requires the
-        ``CONNECT_EMAILS`` permission (Partnership plan only; OAuth apps can
-        never be granted it).
+        ``CONNECT_EMAILS`` permission.
 
         Args:
             provider: ``"gmail"`` or ``"outlook"``.
@@ -3276,7 +3278,7 @@ class AsyncEmails(AsyncAPIResource):
     ) -> AsyncPaginator[MailboxConnectLink]:
         """List the workspace's sign-in links, newest first (auto-paginating).
 
-        Requires the ``CONNECT_EMAILS`` permission (Partnership plan only).
+        Requires the ``CONNECT_EMAILS`` permission.
 
         Args:
             limit: Links per page, 1 to 100 (default 25).
@@ -3295,7 +3297,7 @@ class AsyncEmails(AsyncAPIResource):
     ) -> MailboxConnectLink:
         """Retrieve one sign-in link (without its URL).
 
-        Requires the ``CONNECT_EMAILS`` permission (Partnership plan only).
+        Requires the ``CONNECT_EMAILS`` permission.
         """
         return await self._get(
             f"/emails/connect/links/{link_id}",
@@ -3309,7 +3311,7 @@ class AsyncEmails(AsyncAPIResource):
         """Revoke a sign-in link and return it as it now stands.
 
         A link that already connected its mailbox is left as it is. Requires
-        the ``CONNECT_EMAILS`` permission (Partnership plan only).
+        the ``CONNECT_EMAILS`` permission.
         """
         return await self._delete(
             f"/emails/connect/links/{link_id}",
@@ -3323,7 +3325,7 @@ class AsyncEmails(AsyncAPIResource):
         """List the workspace's own Google and Microsoft OAuth clients.
 
         Secrets are never included. Requires the ``CONNECT_EMAILS``
-        permission (OAuth apps can never be granted it).
+        permission (Partnership plan only).
         """
         return await self._get(
             "/emails/oauth-apps", cast_to=MailboxOAuthApps, options=options
@@ -3342,8 +3344,7 @@ class AsyncEmails(AsyncAPIResource):
         """Save the workspace's own OAuth client for a mailbox provider.
 
         Mailboxes then sign in through this client instead of Warmbly's.
-        Requires the ``CONNECT_EMAILS`` permission (Partnership plan only;
-        OAuth apps can never be granted it).
+        Requires the ``CONNECT_EMAILS`` permission (Partnership plan only).
 
         Args:
             provider: ``"gmail"`` or ``"outlook"``.
@@ -3373,7 +3374,7 @@ class AsyncEmails(AsyncAPIResource):
         """Remove the workspace's own OAuth client for a provider (``204``).
 
         Refused while mailboxes still hold grants it issued. Requires the
-        ``CONNECT_EMAILS`` permission (OAuth apps can never be granted it).
+        ``CONNECT_EMAILS`` permission (Partnership plan only).
 
         Args:
             provider: ``"gmail"`` or ``"outlook"``.

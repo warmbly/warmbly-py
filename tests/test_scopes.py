@@ -98,8 +98,8 @@ def test_all_scopes_grants_every_workspace_scope() -> None:
 
 
 def test_scope_bit_counts() -> None:
-    assert len(SCOPES) == 36
-    assert bin(ALL_SCOPES).count("1") == 31
+    assert len(SCOPES) == 39
+    assert bin(ALL_SCOPES).count("1") == 34
     assert mask_to_scopes(AGENCY_SCOPES) == [
         "agency_read",
         "agency_manage_clients",
@@ -113,14 +113,17 @@ def test_scope_bit_counts() -> None:
     assert SCOPES["manage_store"] == 8589934592
     assert SCOPES["read_social"] == 17179869184
     assert SCOPES["manage_social"] == 34359738368
+    assert SCOPES["read_team"] == 68719476736
+    assert SCOPES["manage_team"] == 137438953472
+    assert SCOPES["graphkit"] == 274877906944
 
 
 def test_store_scopes_match_the_server_masks() -> None:
     # The server documents these values in docs/api/permissions.
-    assert READ_ONLY_SCOPES == 21475524639
-    assert FULL_ACCESS_SCOPES == 65548582911
-    assert ALL_SCOPES == 65565360127
-    assert AGENCY_KEY_WORKSPACE_SCOPES == 65548572671
+    assert READ_ONLY_SCOPES == 90195001375
+    assert FULL_ACCESS_SCOPES == 546601697279
+    assert ALL_SCOPES == 546601697279
+    assert AGENCY_KEY_WORKSPACE_SCOPES == 134268049407
     assert APP_GRANTABLE_SCOPES & SCOPES["manage_store"]
     assert ROLE_PERMISSIONS["read_store"] == ("manage_emails",)
     assert ROLE_PERMISSIONS["manage_store"] == ("manage_emails",)
@@ -135,13 +138,34 @@ def test_social_scopes_match_the_server_masks() -> None:
     assert ROLE_PERMISSIONS["manage_social"] == ("manage_emails",)
 
 
+def test_team_and_graphkit_scopes_match_the_server_masks() -> None:
+    assert READ_ONLY_SCOPES & SCOPES["read_team"]
+    assert not READ_ONLY_SCOPES & SCOPES["manage_team"]
+    assert FULL_ACCESS_SCOPES & SCOPES["manage_team"]
+    assert FULL_ACCESS_SCOPES & SCOPES["graphkit"]
+    assert APP_GRANTABLE_SCOPES & SCOPES["read_team"]
+    assert APP_GRANTABLE_SCOPES & SCOPES["graphkit"]
+    assert not APP_GRANTABLE_SCOPES & SCOPES["manage_team"]
+    assert not APP_GRANTABLE_SCOPES & SCOPES["api_keys"]
+    assert APP_GRANTABLE_SCOPES & SCOPES["connect_emails"]
+    assert ROLE_PERMISSIONS["read_team"] == ()
+    assert ROLE_PERMISSIONS["manage_team"] == ("manage_team",)
+    assert ROLE_PERMISSIONS["graphkit"] == ("use_ai", "use_integrations")
+
+
 def test_presets_match_the_server() -> None:
-    assert not FULL_ACCESS_SCOPES & SCOPES["connect_emails"]
+    assert FULL_ACCESS_SCOPES & SCOPES["connect_emails"]
     assert FULL_ACCESS_SCOPES & SCOPES["manage_reports"]
     assert FULL_ACCESS_SCOPES & SCOPES["import_tools"]
     assert not AGENCY_KEY_WORKSPACE_SCOPES & (
-        SCOPES["api_keys"] | SCOPES["realtime_subscribe"] | SCOPES["connect_emails"]
+        SCOPES["api_keys"]
+        | SCOPES["realtime_subscribe"]
+        | SCOPES["connect_emails"]
+        | SCOPES["manage_team"]
+        | SCOPES["graphkit"]
     )
+    assert AGENCY_KEY_GRANTABLE_SCOPES == AGENCY_KEY_WORKSPACE_SCOPES | AGENCY_SCOPES
+    assert AGENCY_KEY_GRANTABLE_SCOPES == 137422166015
     assert AGENCY_KEY_GRANTABLE_SCOPES == AGENCY_KEY_WORKSPACE_SCOPES | AGENCY_SCOPES
 
 

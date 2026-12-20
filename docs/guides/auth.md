@@ -208,7 +208,8 @@ webhooks           api_keys          send_campaigns    read_templates
 write_templates    read_crm          write_crm         read_audit_logs
 integrations       warmup_routing    ai_agent          ai_research
 connect_emails     manage_reports    import_tools      read_store
-manage_store       read_social       manage_social
+manage_store       read_social       manage_social     read_team
+manage_team        graphkit
 ```
 
 Agency API keys (`wmagency_`) also recognize `agency_read`,
@@ -222,12 +223,15 @@ dashboard offers:
 from warmbly import ALL_SCOPES, READ_ONLY_SCOPES, FULL_ACCESS_SCOPES, SCOPES
 
 READ_ONLY_SCOPES    # every read_* scope and nothing else
-FULL_ACCESS_SCOPES  # every workspace scope except connect_emails, granted by hand
-ALL_SCOPES          # every workspace scope, connect_emails included
+FULL_ACCESS_SCOPES  # every workspace scope (connect_emails, manage_team, graphkit too)
+ALL_SCOPES          # every workspace scope; today the same mask as FULL_ACCESS_SCOPES
 SCOPES              # the name -> bit mapping, if you want to build your own
 ```
 
-None of the presets include the agency-only scopes.
+None of the presets include the agency-only scopes. A full access key can hand
+Warmbly mailbox passwords (`connect_emails`), change workspace membership
+(`manage_team`) and use the key creator's linked GraphKit tools (`graphkit`), so
+pick individual scopes when an integration needs less.
 
 The same scope strings are used when requesting OAuth2 authorization. See the
 [OAuth2 guide](oauth.md).

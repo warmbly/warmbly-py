@@ -65,14 +65,17 @@ class Outreach(SyncAPIResource):
         settings: Mapping[str, Any],
         options: RequestOptions | None = None,
     ) -> None:
-        """Replace the organization's outreach settings.
+        """Update the organization's outreach settings.
 
-        This is a whole-document write, not a merge: read
-        :meth:`settings` first, change the branch you care about, and send the
-        result back.
+        The server merges *settings* into the saved settings: nested objects
+        merge, omitted fields keep their values and arrays replace the
+        matching list, so ``{"inbox_tagging": {"hold_on_not_now": True}}``
+        changes one option. A full tree read from :meth:`settings` works too.
+        An unknown setting or a ``None`` scalar is refused with ``400`` and
+        nothing is saved. Requires the ``write_campaigns`` scope.
 
         Args:
-            settings: The full settings tree. The ``unsubscribe`` branch is the
+            settings: The settings to change. The ``unsubscribe`` branch is the
                 workspace default for the opt-out appended after the signature
                 of every campaign email (``mode`` of ``text``, ``link`` or
                 ``off``, plus the copy); a campaign's own ``unsubscribe_mode``
@@ -103,14 +106,17 @@ class AsyncOutreach(AsyncAPIResource):
         settings: Mapping[str, Any],
         options: RequestOptions | None = None,
     ) -> None:
-        """Replace the organization's outreach settings.
+        """Update the organization's outreach settings.
 
-        This is a whole-document write, not a merge: read
-        :meth:`settings` first, change the branch you care about, and send the
-        result back.
+        The server merges *settings* into the saved settings: nested objects
+        merge, omitted fields keep their values and arrays replace the
+        matching list, so ``{"inbox_tagging": {"hold_on_not_now": True}}``
+        changes one option. A full tree read from :meth:`settings` works too.
+        An unknown setting or a ``None`` scalar is refused with ``400`` and
+        nothing is saved. Requires the ``write_campaigns`` scope.
 
         Args:
-            settings: The full settings tree. The ``unsubscribe`` branch is the
+            settings: The settings to change. The ``unsubscribe`` branch is the
                 workspace default for the opt-out appended after the signature
                 of every campaign email (``mode`` of ``text``, ``link`` or
                 ``off``, plus the copy); a campaign's own ``unsubscribe_mode``

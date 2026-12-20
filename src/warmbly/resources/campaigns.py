@@ -127,6 +127,14 @@ class Campaign(BaseModel):
     ``social_missing_handle_count``, how many of its leads lack a handle those
     steps need. Both are ``None`` on list rows and on an instance without the
     social add-on.
+
+    ``stop_on_company_reply`` also stops a lead when someone else on its
+    email domain writes to a mailbox that emailed the lead. ``step_order_locked``
+    is ``True`` once the campaign has sent or reserved a step, so its steps
+    can no longer be reordered (``step_order_started``). Only
+    :meth:`Campaigns.retrieve` reports it, and it is ``None`` when the server
+    could not read it. It does not cover a running campaign, which refuses a
+    reorder with ``step_order_campaign_active`` either way.
     """
 
     id: str
@@ -138,6 +146,7 @@ class Campaign(BaseModel):
     kind: str | None = None
     stop_on_reply: bool | None = None
     stop_on_meeting: bool | None = None
+    stop_on_company_reply: bool | None = None
     open_tracking: bool | None = None
     link_tracking: bool | None = None
     text_only: bool | None = None
@@ -199,6 +208,7 @@ class Campaign(BaseModel):
     updated_at: str | None = None
     social_account_ids: Sequence[str] | None = None
     social_missing_handle_count: int | None = None
+    step_order_locked: bool | None = None
 
 
 class CampaignDeleted(BaseModel):
@@ -997,6 +1007,7 @@ def _campaign_body(
     kind: NotGivenOr[str] = NOT_GIVEN,
     stop_on_reply: NotGivenOr[bool] = NOT_GIVEN,
     stop_on_meeting: NotGivenOr[bool] = NOT_GIVEN,
+    stop_on_company_reply: NotGivenOr[bool] = NOT_GIVEN,
     open_tracking: NotGivenOr[bool] = NOT_GIVEN,
     link_tracking: NotGivenOr[bool] = NOT_GIVEN,
     text_only: NotGivenOr[bool] = NOT_GIVEN,
@@ -1062,6 +1073,7 @@ def _campaign_body(
             "kind": kind,
             "stop_on_reply": stop_on_reply,
             "stop_on_meeting": stop_on_meeting,
+            "stop_on_company_reply": stop_on_company_reply,
             "open_tracking": open_tracking,
             "link_tracking": link_tracking,
             "text_only": text_only,
@@ -1184,6 +1196,7 @@ class Campaigns(SyncAPIResource):
         description: NotGivenOr[str] = NOT_GIVEN,
         stop_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_meeting: NotGivenOr[bool] = NOT_GIVEN,
+        stop_on_company_reply: NotGivenOr[bool] = NOT_GIVEN,
         open_tracking: NotGivenOr[bool] = NOT_GIVEN,
         link_tracking: NotGivenOr[bool] = NOT_GIVEN,
         text_only: NotGivenOr[bool] = NOT_GIVEN,
@@ -1249,6 +1262,9 @@ class Campaigns(SyncAPIResource):
             stop_on_reply: Stop sequencing a contact once they reply.
             stop_on_meeting: Stop sequencing a contact once they book a meeting
                 (on by default).
+            stop_on_company_reply: Also stop a lead when someone else on its email
+                domain writes to a mailbox that emailed the lead (off by default).
+                Personal mail domains and automatic replies never count.
             open_tracking: Enable open tracking.
             link_tracking: Enable link/click tracking.
             text_only: Send plain text only.
@@ -1333,6 +1349,7 @@ class Campaigns(SyncAPIResource):
                 description=description,
                 stop_on_reply=stop_on_reply,
                 stop_on_meeting=stop_on_meeting,
+                stop_on_company_reply=stop_on_company_reply,
                 open_tracking=open_tracking,
                 link_tracking=link_tracking,
                 text_only=text_only,
@@ -1562,6 +1579,7 @@ class Campaigns(SyncAPIResource):
         description: NotGivenOr[str] = NOT_GIVEN,
         stop_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_meeting: NotGivenOr[bool] = NOT_GIVEN,
+        stop_on_company_reply: NotGivenOr[bool] = NOT_GIVEN,
         open_tracking: NotGivenOr[bool] = NOT_GIVEN,
         link_tracking: NotGivenOr[bool] = NOT_GIVEN,
         text_only: NotGivenOr[bool] = NOT_GIVEN,
@@ -1623,6 +1641,9 @@ class Campaigns(SyncAPIResource):
             stop_on_reply: Stop sequencing a contact once they reply.
             stop_on_meeting: Stop sequencing a contact once they book a meeting
                 (on by default).
+            stop_on_company_reply: Also stop a lead when someone else on its email
+                domain writes to a mailbox that emailed the lead (off by default).
+                Personal mail domains and automatic replies never count.
             open_tracking: Enable open tracking.
             link_tracking: Enable link/click tracking.
             text_only: Send plain text only.
@@ -1700,6 +1721,7 @@ class Campaigns(SyncAPIResource):
                 description=description,
                 stop_on_reply=stop_on_reply,
                 stop_on_meeting=stop_on_meeting,
+                stop_on_company_reply=stop_on_company_reply,
                 open_tracking=open_tracking,
                 link_tracking=link_tracking,
                 text_only=text_only,
@@ -2863,6 +2885,7 @@ class AsyncCampaigns(AsyncAPIResource):
         description: NotGivenOr[str] = NOT_GIVEN,
         stop_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_meeting: NotGivenOr[bool] = NOT_GIVEN,
+        stop_on_company_reply: NotGivenOr[bool] = NOT_GIVEN,
         open_tracking: NotGivenOr[bool] = NOT_GIVEN,
         link_tracking: NotGivenOr[bool] = NOT_GIVEN,
         text_only: NotGivenOr[bool] = NOT_GIVEN,
@@ -2928,6 +2951,9 @@ class AsyncCampaigns(AsyncAPIResource):
             stop_on_reply: Stop sequencing a contact once they reply.
             stop_on_meeting: Stop sequencing a contact once they book a meeting
                 (on by default).
+            stop_on_company_reply: Also stop a lead when someone else on its email
+                domain writes to a mailbox that emailed the lead (off by default).
+                Personal mail domains and automatic replies never count.
             open_tracking: Enable open tracking.
             link_tracking: Enable link/click tracking.
             text_only: Send plain text only.
@@ -3012,6 +3038,7 @@ class AsyncCampaigns(AsyncAPIResource):
                 description=description,
                 stop_on_reply=stop_on_reply,
                 stop_on_meeting=stop_on_meeting,
+                stop_on_company_reply=stop_on_company_reply,
                 open_tracking=open_tracking,
                 link_tracking=link_tracking,
                 text_only=text_only,
@@ -3245,6 +3272,7 @@ class AsyncCampaigns(AsyncAPIResource):
         description: NotGivenOr[str] = NOT_GIVEN,
         stop_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_meeting: NotGivenOr[bool] = NOT_GIVEN,
+        stop_on_company_reply: NotGivenOr[bool] = NOT_GIVEN,
         open_tracking: NotGivenOr[bool] = NOT_GIVEN,
         link_tracking: NotGivenOr[bool] = NOT_GIVEN,
         text_only: NotGivenOr[bool] = NOT_GIVEN,
@@ -3306,6 +3334,9 @@ class AsyncCampaigns(AsyncAPIResource):
             stop_on_reply: Stop sequencing a contact once they reply.
             stop_on_meeting: Stop sequencing a contact once they book a meeting
                 (on by default).
+            stop_on_company_reply: Also stop a lead when someone else on its email
+                domain writes to a mailbox that emailed the lead (off by default).
+                Personal mail domains and automatic replies never count.
             open_tracking: Enable open tracking.
             link_tracking: Enable link/click tracking.
             text_only: Send plain text only.
@@ -3383,6 +3414,7 @@ class AsyncCampaigns(AsyncAPIResource):
                 description=description,
                 stop_on_reply=stop_on_reply,
                 stop_on_meeting=stop_on_meeting,
+                stop_on_company_reply=stop_on_company_reply,
                 open_tracking=open_tracking,
                 link_tracking=link_tracking,
                 text_only=text_only,

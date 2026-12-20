@@ -91,11 +91,11 @@ def test_error_reason_defaults_to_none() -> None:
 _WORKSPACE_SCOPES = {name for name in SCOPES if not name.startswith("agency_")}
 
 
-def test_app_grantable_scopes_exclude_key_management_and_credentials() -> None:
+def test_app_grantable_scopes_exclude_key_and_member_management() -> None:
     granted = set(mask_to_scopes(APP_GRANTABLE_SCOPES))
-    assert granted == _WORKSPACE_SCOPES - {"api_keys", "connect_emails"}
+    assert granted == _WORKSPACE_SCOPES - {"api_keys", "manage_team"}
     assert not APP_GRANTABLE_SCOPES & SCOPES["api_keys"]
-    assert not APP_GRANTABLE_SCOPES & SCOPES["connect_emails"]
+    assert not APP_GRANTABLE_SCOPES & SCOPES["manage_team"]
 
 
 def test_role_permissions_cover_every_workspace_scope() -> None:

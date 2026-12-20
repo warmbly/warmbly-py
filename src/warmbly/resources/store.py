@@ -50,6 +50,7 @@ __all__ = [
     "StoreConsentLink",
     "StoreDNSCheck",
     "StoreDNSConflict",
+    "StoreDNSProvider",
     "StoreDNSRecord",
     "StoreDisconnected",
     "StoreDomain",
@@ -58,6 +59,7 @@ __all__ = [
     "StoreDomainSearch",
     "StoreLimits",
     "StoreMailAuth",
+    "StoreMailServer",
     "StoreMailbox",
     "StoreNextBundle",
     "StoreOrder",
@@ -67,6 +69,7 @@ __all__ = [
     "StorePhoto",
     "StoreQuote",
     "StoreQuoteLine",
+    "StoreRecordsCheck",
     "StoreRegistrant",
     "StoreSignIn",
     "StoreStatus",
@@ -155,6 +158,8 @@ class StoreStatus(BaseModel):
     ``store_sales_paused``), and ``mailbox_orders_paused`` while new mailboxes
     cannot be ordered (``503`` ``mailbox_orders_paused``; domains alone still
     can). Everything already bought keeps working either way.
+    ``after_first_year_increase_micros`` is what each mailbox's monthly price
+    rises by from its second year (``None`` when it does not rise).
     """
 
     enabled: bool | None = None
@@ -169,6 +174,7 @@ class StoreStatus(BaseModel):
     metered: bool | None = None
     currency: str | None = None
     mailbox_monthly_micros: int | None = None
+    after_first_year_increase_micros: int | None = None
     domain_markup: str | None = None
     limits: StoreLimits | None = None
     providers: Sequence[str] = []
@@ -252,13 +258,18 @@ class StorePayment(BaseModel):
 
 
 class StoreQuote(BaseModel):
-    """A priced cart, frozen until ``expires_at``."""
+    """A priced cart, frozen until ``expires_at``.
+
+    ``after_first_year_increase_micros`` is how much the monthly mailbox
+    total rises after the first year (``None`` when it does not).
+    """
 
     id: str
     expires_at: str | None = None
     lines: Sequence[StoreQuoteLine] = []
     due_now_micros: int | None = None
     recurring_monthly_micros: int | None = None
+    after_first_year_increase_micros: int | None = None
     yearly_domain_renewal_micros: int | None = None
     payment: StorePayment | None = None
 
@@ -297,10 +308,39 @@ class StoreDNSCheck(BaseModel):
     records: Sequence[StoreDNSRecord] = []
 
 
+class StoreDNSProvider(BaseModel):
+    """Who serves a domain's DNS when the customer hosts it.
+
+    ``connect`` names the connect method that provider supports (for example
+    ``cloudflare``), and ``help_url`` points at its own instructions; either
+    is ``None`` when there is none.
+    """
+
+    id: str | None = None
+    name: str | None = None
+    connect: str | None = None
+    help_url: str | None = None
+
+
+class StoreRecordsCheck(BaseModel):
+    """The last public-DNS check of records added by hand.
+
+    ``status`` is ``ok`` or says records are missing; ``missing`` counts them.
+    """
+
+    status: str | None = None
+    missing: int | None = None
+    checked_at: str | None = None
+
+
 class StoreDomainConnection(BaseModel):
     """How far a domain registered elsewhere is connected.
 
-    ``method`` is ``nameservers`` or ``manual``.
+    ``method`` is ``nameservers``, ``cloudflare``, ``manual`` (records added
+    by hand, kept working for domains connected that way) or ``subdomain``
+    (its records live in its parent's DNS). ``dns_provider`` is who serves the
+    domain's DNS when the customer hosts it, and ``records_check`` the last
+    check of hand-added records; both are ``None`` when they do not apply.
     """
 
     method: str | None = None
@@ -308,6 +348,8 @@ class StoreDomainConnection(BaseModel):
     expires_at: str | None = None
     checked_at: str | None = None
     current_nameservers: Sequence[str] = []
+    dns_provider: StoreDNSProvider | None = None
+    records_check: StoreRecordsCheck | None = None
 
 
 class StoreDNSConflict(BaseModel):
@@ -340,7 +382,9 @@ class StoreDomain(BaseModel):
 
     ``source`` is ``purchased`` or ``connected``. ``renewable`` marks a
     purchased domain that renewal, ``auto_renew`` and transfer-out apply to.
-    ``dns`` is filled by :meth:`Store.retrieve_domain` only.
+    ``dns`` is filled by :meth:`Store.retrieve_domain` only. ``parent_domain``
+    is a subdomain's parent, whose DNS holds its records, and ``None`` for any
+    other domain.
     """
 
     id: str
@@ -358,6 +402,7 @@ class StoreDomain(BaseModel):
     mailbox_count: int | None = None
     nameservers: Sequence[str] = []
     connection: StoreDomainConnection | None = None
+    parent_domain: str | None = None
     dns_conflicts: Sequence[StoreDNSConflict] = []
     owner_verification: StoreOwnerVerification | None = None
     transfer: StoreTransferRequest | None = None
@@ -376,7 +421,10 @@ class StoreMailbox(BaseModel):
     :meth:`Store.microsoft_consent`), and ``action_reason`` says why the
     automatic approval left it to them. ``paused`` means sending and warmup
     stopped because the workspace has no plan; the mailbox still bills.
-    ``photo`` is ``none``, ``pending`` or ``set``.
+    ``photo`` is ``none``, ``pending`` or ``set``. ``failure_reason`` is
+    ``domain_in_use`` on a failed Google mailbox whose domain already has a
+    Google Workspace subscription. ``after_first_year_monthly_micros`` is the
+    monthly price from the mailbox's second year, when it differs.
     """
 
     id: str
@@ -389,6 +437,7 @@ class StoreMailbox(BaseModel):
     is_admin: bool | None = None
     paused: bool | None = None
     monthly_micros: int | None = None
+    after_first_year_monthly_micros: int | None = None
     paid_through: str | None = None
     cancels_at: str | None = None
     cancelled_at: str | None = None
@@ -396,6 +445,7 @@ class StoreMailbox(BaseModel):
     connect_state: str | None = None
     action_required: str | None = None
     action_reason: str | None = None
+    failure_reason: str | None = None
     photo: str | None = None
     created_at: str | None = None
 
@@ -416,7 +466,9 @@ class StoreOrder(BaseModel):
     """One checkout and its live progress.
 
     ``status`` is ``charging``, ``processing``, ``completed``,
-    ``partially_failed`` or ``failed``.
+    ``partially_failed`` or ``failed``. ``mailbox_count``,
+    ``recurring_monthly_micros`` and ``after_first_year_increase_micros``
+    summarize the mailboxes the order bought, when it bought any.
     """
 
     id: str
@@ -426,6 +478,9 @@ class StoreOrder(BaseModel):
     due_now_micros: int | None = None
     charged_micros: int | None = None
     refunded_micros: int | None = None
+    mailbox_count: int | None = None
+    recurring_monthly_micros: int | None = None
+    after_first_year_increase_micros: int | None = None
     steps: Sequence[StoreOrderStep] = []
     domains: Sequence[StoreDomain] = []
     mailboxes: Sequence[StoreMailbox] = []
@@ -441,11 +496,27 @@ class StoreTransferOut(BaseModel):
     auth_code: str | None = Field(default=None, repr=False)
 
 
+class StoreMailServer(BaseModel):
+    """An IMAP or SMTP server a purchased mailbox signs in to.
+
+    ``security`` is how the connection is secured, for example ``ssl`` or
+    ``starttls``.
+    """
+
+    host: str | None = None
+    port: int | None = None
+    security: str | None = None
+
+
 class StoreSignIn(BaseModel):
     """A purchased mailbox's sign-in.
 
     For the admin mailbox ``admin_console_url`` opens the Workspace or tenant
-    admin console. ``password`` is kept out of ``repr``.
+    admin console. ``app_password`` is what IMAP and SMTP accept for a Google
+    mailbox (empty when they take ``password``), and ``imap`` and ``smtp`` are
+    the servers to use. ``totp_secret`` and ``totp_code`` (valid until
+    ``totp_expires_at``) answer a second-factor prompt when the mailbox has
+    one. Every secret is kept out of ``repr``.
     """
 
     email: str | None = None
@@ -453,6 +524,12 @@ class StoreSignIn(BaseModel):
     password: str | None = Field(default=None, repr=False)
     login_url: str | None = None
     admin_console_url: str | None = None
+    app_password: str | None = Field(default=None, repr=False)
+    imap: StoreMailServer | None = None
+    smtp: StoreMailServer | None = None
+    totp_secret: str | None = Field(default=None, repr=False)
+    totp_code: str | None = Field(default=None, repr=False)
+    totp_expires_at: str | None = None
 
 
 class StorePhoto(BaseModel):
@@ -827,6 +904,7 @@ class Store(SyncAPIResource):
         *,
         domain: str,
         method: str,
+        cloudflare_account_id: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> StoreDomain:
         """Add a domain registered elsewhere, so mailboxes can be bought on it.
@@ -837,13 +915,24 @@ class Store(SyncAPIResource):
 
         Args:
             domain: The domain name.
-            method: ``nameservers`` (move the domain's DNS here) or ``manual``
-                (add the records at its DNS provider).
+            method: ``nameservers`` (move the domain's DNS here) or
+                ``cloudflare`` (Warmbly writes the records in the workspace's
+                connected Cloudflare account). ``manual`` is refused with
+                ``connect_method_unavailable``, or ``cloudflare_connect_required``
+                when the domain's DNS is in Cloudflare.
+            cloudflare_account_id: The connected Cloudflare account to write
+                the records in; required with ``method="cloudflare"``.
         """
         return self._post(
             "/store/domains/connect",
             cast_to=StoreDomain,
-            body={"domain": domain, "method": method},
+            body=drop_not_given(
+                {
+                    "domain": domain,
+                    "method": method,
+                    "cloudflare_account_id": cloudflare_account_id,
+                }
+            ),
             options=options,
         )
 
@@ -1458,6 +1547,7 @@ class AsyncStore(AsyncAPIResource):
         *,
         domain: str,
         method: str,
+        cloudflare_account_id: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> StoreDomain:
         """Add a domain registered elsewhere, so mailboxes can be bought on it.
@@ -1468,13 +1558,24 @@ class AsyncStore(AsyncAPIResource):
 
         Args:
             domain: The domain name.
-            method: ``nameservers`` (move the domain's DNS here) or ``manual``
-                (add the records at its DNS provider).
+            method: ``nameservers`` (move the domain's DNS here) or
+                ``cloudflare`` (Warmbly writes the records in the workspace's
+                connected Cloudflare account). ``manual`` is refused with
+                ``connect_method_unavailable``, or ``cloudflare_connect_required``
+                when the domain's DNS is in Cloudflare.
+            cloudflare_account_id: The connected Cloudflare account to write
+                the records in; required with ``method="cloudflare"``.
         """
         return await self._post(
             "/store/domains/connect",
             cast_to=StoreDomain,
-            body={"domain": domain, "method": method},
+            body=drop_not_given(
+                {
+                    "domain": domain,
+                    "method": method,
+                    "cloudflare_account_id": cloudflare_account_id,
+                }
+            ),
             options=options,
         )
 

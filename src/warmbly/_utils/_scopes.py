@@ -27,7 +27,7 @@ __all__ = [
     "scopes_to_mask",
 ]
 
-# The 36 permission bits, in declaration order (matches the backend bitmask).
+# The 39 permission bits, in declaration order (matches the backend bitmask).
 # The ``agency_*`` bits are held only by agency API keys (``wmagency_``).
 SCOPES: dict[str, int] = {
     "read_emails": 1 << 0,
@@ -66,6 +66,9 @@ SCOPES: dict[str, int] = {
     "manage_store": 1 << 33,
     "read_social": 1 << 34,
     "manage_social": 1 << 35,
+    "read_team": 1 << 36,
+    "manage_team": 1 << 37,
+    "graphkit": 1 << 38,
 }
 
 Scope = Literal[
@@ -105,6 +108,9 @@ Scope = Literal[
     "manage_store",
     "read_social",
     "manage_social",
+    "read_team",
+    "manage_team",
+    "graphkit",
 ]
 
 AGENCY_SCOPES: int = sum(
@@ -120,21 +126,24 @@ READ_ONLY_SCOPES: int = sum(
 )
 """The backend's ``read_only`` preset: every read scope and nothing else."""
 
-FULL_ACCESS_SCOPES: int = ALL_SCOPES & ~SCOPES["connect_emails"]
-"""The backend's ``full_access`` preset: every workspace scope except
-``connect_emails``, which is granted only on purpose."""
+FULL_ACCESS_SCOPES: int = ALL_SCOPES
+"""The backend's ``full_access`` preset: every workspace scope, including
+``connect_emails``, ``manage_team`` and ``graphkit``."""
 
-APP_GRANTABLE_SCOPES: int = ALL_SCOPES & ~(
-    SCOPES["api_keys"] | SCOPES["connect_emails"]
-)
-"""Every scope an OAuth app may be granted. ``api_keys`` and ``connect_emails``
-(mailbox credentials) stay with people."""
+APP_GRANTABLE_SCOPES: int = ALL_SCOPES & ~(SCOPES["api_keys"] | SCOPES["manage_team"])
+"""Every scope an OAuth app may be granted. ``api_keys`` and ``manage_team``
+stay with people: either would outlive revoking the app."""
 
 AGENCY_KEY_WORKSPACE_SCOPES: int = ALL_SCOPES & ~(
-    SCOPES["api_keys"] | SCOPES["realtime_subscribe"] | SCOPES["connect_emails"]
+    SCOPES["graphkit"]
+    | SCOPES["api_keys"]
+    | SCOPES["realtime_subscribe"]
+    | SCOPES["connect_emails"]
+    | SCOPES["manage_team"]
 )
 """The workspace scopes an agency key may use in a client workspace. It manages
-no keys, opens no realtime socket and takes no mailbox credentials."""
+no keys or members, opens no realtime socket, takes no mailbox credentials and
+uses no personal GraphKit workspace."""
 
 AGENCY_KEY_GRANTABLE_SCOPES: int = AGENCY_KEY_WORKSPACE_SCOPES | AGENCY_SCOPES
 """Every scope an agency API key may carry."""
@@ -171,6 +180,9 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "manage_store": ("manage_emails",),
     "read_social": ("manage_emails",),
     "manage_social": ("manage_emails",),
+    "read_team": (),
+    "manage_team": ("manage_team",),
+    "graphkit": ("use_ai", "use_integrations"),
 }
 """The team-role permissions a member needs to delegate each scope.
 
