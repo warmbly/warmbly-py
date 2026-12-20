@@ -261,6 +261,9 @@ class AgentDraft(BaseModel):
 
     id: str
     organization_id: str | None = None
+    #: Never sent by the API; the mailbox is ``email_account_id``. Kept so
+    #: code that reads it still gets ``None``.
+    email_id: str | None = None
     email_account_id: str | None = None
     owner_user_id: str | None = None
     thread_id: str | None = None

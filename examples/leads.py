@@ -72,8 +72,8 @@ def main() -> None:
     )
     print(f"{added.imported} new contacts, {added.updated} updated")
 
-    # Export what is left as a spreadsheet.
-    xlsx = client.leads.export(format="xlsx", all_=True, filter={"tag": "bakeries"})
+    # Export the same leads as a spreadsheet.
+    xlsx = client.leads.export(format="xlsx", lead_ids=ids)
     Path("leads.xlsx").write_bytes(xlsx)
 
 

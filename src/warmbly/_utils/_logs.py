@@ -50,6 +50,9 @@ _SENSITIVE_FIELDS = frozenset(
         "auth_token",
         "webhook_url",
         "token",
+        "app_password",
+        "shared_password",
+        "api_token",
     }
 )
 

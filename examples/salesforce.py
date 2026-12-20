@@ -37,7 +37,7 @@ def main() -> None:
         )
         print("first run:", source.last_result)
 
-    # Retry whatever failed to log in the last day.
+    # Retry every activity that failed to log.
     failed = [
         row.id
         for row in client.salesforce.list_activity(connection_id, status="failed")

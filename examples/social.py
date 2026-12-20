@@ -50,6 +50,8 @@ def main() -> None:
         if hit.key and (hit.warmbly is None or hit.warmbly.outreach == "none")
     ]
     print(f"{len(fresh)} of {len(page.data)} results are new")
+    if not fresh:
+        return
 
     # Import them and look up a work email for each one in the background.
     started = client.social.import_leads(

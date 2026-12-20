@@ -56,7 +56,7 @@ def main() -> None:
 
     # Schedule a campaign's first step to be re-tested weekly.
     client.campaigns.put_placement_monitor(
-        os.environ["WARMBLY_CAMPAIGN_ID"], interval_days=7, alert_below=70
+        os.environ["WARMBLY_CAMPAIGN_ID"], enabled=True, interval_days=7, alert_below=70
     )
 
 
