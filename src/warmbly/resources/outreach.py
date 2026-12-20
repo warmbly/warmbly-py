@@ -76,7 +76,7 @@ class Outreach(SyncAPIResource):
         older servers refuse.
 
         Args:
-            settings: The full settings tree. The ``unsubscribe`` branch is the
+            settings: The settings to change. The ``unsubscribe`` branch is the
                 workspace default for the opt-out appended after the signature
                 of every campaign email (``mode`` of ``text``, ``link`` or
                 ``off``, plus the copy); a campaign's own ``unsubscribe_mode``
@@ -137,7 +137,7 @@ class AsyncOutreach(AsyncAPIResource):
         older servers refuse.
 
         Args:
-            settings: The full settings tree. The ``unsubscribe`` branch is the
+            settings: The settings to change. The ``unsubscribe`` branch is the
                 workspace default for the opt-out appended after the signature
                 of every campaign email (``mode`` of ``text``, ``link`` or
                 ``off``, plus the copy); a campaign's own ``unsubscribe_mode``

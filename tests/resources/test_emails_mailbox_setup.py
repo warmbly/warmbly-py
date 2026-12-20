@@ -618,14 +618,23 @@ CASES: list[Case] = [
     Case(
         "bulk_update",
         lambda c: c.emails.bulk_update(
-            email_ids=[EMAIL_ID], campaign_limit=40, warmup=False, timezone="UTC"
+            email_ids=[EMAIL_ID],
+            campaign_limit=40,
+            warmup=False,
+            timezone="UTC",
+            external_warmup=True,
         ),
         "POST",
         "/emails/bulk/update",
         BULK,
         body={
             "email_ids": [EMAIL_ID],
-            "changes": {"campaign_limit": 40, "warmup": False, "timezone": "UTC"},
+            "changes": {
+                "campaign_limit": 40,
+                "warmup": False,
+                "timezone": "UTC",
+                "external_warmup": True,
+            },
         },
         check=_check_bulk,
     ),

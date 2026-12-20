@@ -131,10 +131,13 @@ class SocialStatus(BaseModel):
     is ``plan_required`` or ``partner_managed`` when ``can_buy`` is ``False``.
     ``accounts`` counts the connected accounts. ``metered`` is ``False`` on an
     instance that charges nothing for seats. ``acknowledgement_version`` is the
-    version of the automation terms a connection acknowledges.
+    version of the automation terms a connection acknowledges. ``stale`` is
+    ``True`` when GraphKit did not answer in time and the figures are the last
+    ones Warmbly saw.
     """
 
     available: bool | None = None
+    stale: bool | None = None
     mode: str | None = None
     linked_workspace: SocialLinkedWorkspace | None = None
     linked_at: str | None = None

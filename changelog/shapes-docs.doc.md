@@ -1,0 +1,1 @@
+The mailbox connect API docstrings no longer say it is Partnership plan only (only the workspace's own Google and Microsoft OAuth clients still are), `outreach.update_settings` now documents the server's merge semantics, and `contacts.search` documents the `{"name", "value", "type"}` custom-field filter shape and the `not_equal` and `not_contains` types.

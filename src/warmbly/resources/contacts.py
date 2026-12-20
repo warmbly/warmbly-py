@@ -222,9 +222,15 @@ class ContactLookup(BaseModel):
 
 
 class CustomFieldKeys(BaseModel):
-    """Every custom-field key in use across the organization's contacts."""
+    """Every custom-field key in use across the organization's contacts.
+
+    ``filter_types`` lists the custom-field filter types this server can
+    evaluate in a search's ``custom_field_filters`` (``None`` from an older
+    server).
+    """
 
     data: Sequence[str] = []
+    filter_types: Sequence[str] | None = None
 
 
 class ContactNote(BaseModel):
@@ -793,8 +799,11 @@ class Contacts(SyncAPIResource):
 
         Args:
             query: Text search across the core fields.
-            custom_field_filters: One ``{"type", "key", "value"}`` entry per
-                custom-field predicate.
+            custom_field_filters: One ``{"name", "value", "type"}`` entry per
+                custom-field predicate, where ``name`` is the custom-field key
+                and ``type`` is ``equal``, ``not_equal``, ``starts_with``,
+                ``ends_with``, ``contains`` or ``not_contains``. A contact
+                without the field matches the two negations.
             campaign_ids: Contacts must be in *all* these campaigns.
             lead_status: Derived lead status; requires exactly one campaign id.
             engagement: Lead engagement (``opened``, ``not_opened``, ...),
@@ -1787,8 +1796,11 @@ class AsyncContacts(AsyncAPIResource):
 
         Args:
             query: Text search across the core fields.
-            custom_field_filters: One ``{"type", "key", "value"}`` entry per
-                custom-field predicate.
+            custom_field_filters: One ``{"name", "value", "type"}`` entry per
+                custom-field predicate, where ``name`` is the custom-field key
+                and ``type`` is ``equal``, ``not_equal``, ``starts_with``,
+                ``ends_with``, ``contains`` or ``not_contains``. A contact
+                without the field matches the two negations.
             campaign_ids: Contacts must be in *all* these campaigns.
             lead_status: Derived lead status; requires exactly one campaign id.
             engagement: Lead engagement (``opened``, ``not_opened``, ...),

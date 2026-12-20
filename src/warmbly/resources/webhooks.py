@@ -72,7 +72,10 @@ class WebhookEndpoint(BaseModel):
 
     The plaintext signing ``secret`` is present only on the create response.
     An endpoint that fails repeatedly is auto-disabled; ``disabled_reason``
-    explains why.
+    explains why. ``managed_by`` names the service that manages the endpoint
+    (``graphkit`` for a GraphKit connection's callback, whose ``url`` is shown
+    without its query string and whose secret cannot be rotated by hand);
+    ``None`` for an endpoint you registered.
     """
 
     id: str
@@ -87,6 +90,7 @@ class WebhookEndpoint(BaseModel):
     last_failure_reason: str | None = None
     consecutive_failures: int | None = None
     oauth_application_id: str | None = None
+    managed_by: str | None = None
     created_by: str | None = None
     verified_at: str | None = None
     ownership_confirmed: bool | None = None

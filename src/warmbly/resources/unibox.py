@@ -53,7 +53,11 @@ __all__ = [
 
 
 class MessagePreview(BaseModel):
-    """One row of the inbox list: a message stripped down to its preview."""
+    """One row of the inbox list: a message stripped down to its preview.
+
+    ``ai_draft_skip_reason`` can appear on :meth:`Unibox.thread` rows when the
+    inbox agent chose not to draft a reply to that message.
+    """
 
     id: str
     email_id: str | None = None
@@ -67,6 +71,7 @@ class MessagePreview(BaseModel):
     message_count: int | None = None
     has_unread: bool | None = None
     labels: Sequence[dict[str, Any]] = []
+    ai_draft_skip_reason: str | None = None
 
 
 class Message(BaseModel):
@@ -362,6 +367,9 @@ def _list_query(
     contact_id: NotGivenOr[str],
     since: NotGivenOr[str],
     until: NotGivenOr[str],
+    sort: NotGivenOr[str] = NOT_GIVEN,
+    read_state: NotGivenOr[str] = NOT_GIVEN,
+    waiting_on_me: NotGivenOr[bool] = NOT_GIVEN,
 ) -> dict[str, Any]:
     """Build the ``GET /unibox`` query string.
 
@@ -395,6 +403,13 @@ def _list_query(
         "contact_id": contact_id,
         "since": since,
         "until": until,
+        "sort": sort,
+        "read_state": read_state,
+        "waiting_on_me": (
+            ("true" if waiting_on_me else "false")
+            if is_given(waiting_on_me)
+            else NOT_GIVEN
+        ),
     }
 
 
@@ -507,6 +522,9 @@ class Unibox(SyncAPIResource):
         contact_id: NotGivenOr[str] = NOT_GIVEN,
         since: NotGivenOr[str] = NOT_GIVEN,
         until: NotGivenOr[str] = NOT_GIVEN,
+        sort: NotGivenOr[str] = NOT_GIVEN,
+        read_state: NotGivenOr[str] = NOT_GIVEN,
+        waiting_on_me: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> SyncCursorPage[MessagePreview]:
         """List inbox messages, newest first (auto-paginating).
@@ -522,7 +540,8 @@ class Unibox(SyncAPIResource):
             from_: Match the sender address.
             address: Match either side of the conversation.
             subject: Match the subject.
-            unseen: Only unread messages.
+            unseen: Legacy unread filter; ``True`` is the same as
+                ``read_state="unread"``, which takes precedence.
             snoozed: ``"only"`` or ``"exclude"`` to include or hide snoozed
                 threads.
             awaiting_reply: Only threads waiting on a reply from you.
@@ -539,6 +558,15 @@ class Unibox(SyncAPIResource):
             contact_id: Only conversations with this contact.
             since: Lower bound on the message date (RFC 3339).
             until: Upper bound on the message date (RFC 3339).
+            sort: ``newest`` (default) or ``oldest``, by each conversation's
+                latest matching message. Keep it the same across pages.
+            read_state: ``unread`` (threads with an unread matching message)
+                or ``read`` (every matching message read); omit for both.
+            waiting_on_me: ``True`` lists conversations whose last Inbox or
+                Sent message came from outside the workspace and is still in
+                Inbox. Use it with ``folder="inbox"`` or *email_ids*; message
+                searches, other folders, *include_archived*, *direction* and
+                *awaiting_reply* are refused with ``invalid_filter``.
         """
         return self._get_api_list(
             "/unibox",
@@ -565,6 +593,9 @@ class Unibox(SyncAPIResource):
                 contact_id=contact_id,
                 since=since,
                 until=until,
+                sort=sort,
+                read_state=read_state,
+                waiting_on_me=waiting_on_me,
             ),
             options=options,
         )
@@ -939,11 +970,25 @@ class Unibox(SyncAPIResource):
 
     # -- inbox agent drafts --------------------------------------------------
     def list_agent_drafts(
-        self, *, options: RequestOptions | None = None
+        self,
+        *,
+        thread_id: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
     ) -> SyncCursorPage[AgentDraft]:
-        """List the inbox agent's pending drafts, newest first."""
+        """List the inbox agent's pending drafts, newest first.
+
+        Without *thread_id* this is up to 100 pending drafts across the
+        workspace. Requires the ``read_unibox`` scope.
+
+        Args:
+            thread_id: Only the pending drafts of this conversation.
+            options: Per-request overrides.
+        """
         return self._get_api_list(
-            "/unibox/agent-drafts", model=AgentDraft, options=options
+            "/unibox/agent-drafts",
+            model=AgentDraft,
+            query=drop_not_given({"thread_id": thread_id}),
+            options=options,
         )
 
     def approve_agent_draft(
@@ -1166,6 +1211,9 @@ class AsyncUnibox(AsyncAPIResource):
         contact_id: NotGivenOr[str] = NOT_GIVEN,
         since: NotGivenOr[str] = NOT_GIVEN,
         until: NotGivenOr[str] = NOT_GIVEN,
+        sort: NotGivenOr[str] = NOT_GIVEN,
+        read_state: NotGivenOr[str] = NOT_GIVEN,
+        waiting_on_me: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> AsyncPaginator[MessagePreview]:
         """List inbox messages, newest first (auto-paginating).
@@ -1181,7 +1229,8 @@ class AsyncUnibox(AsyncAPIResource):
             from_: Match the sender address.
             address: Match either side of the conversation.
             subject: Match the subject.
-            unseen: Only unread messages.
+            unseen: Legacy unread filter; ``True`` is the same as
+                ``read_state="unread"``, which takes precedence.
             snoozed: ``"only"`` or ``"exclude"`` to include or hide snoozed
                 threads.
             awaiting_reply: Only threads waiting on a reply from you.
@@ -1198,6 +1247,15 @@ class AsyncUnibox(AsyncAPIResource):
             contact_id: Only conversations with this contact.
             since: Lower bound on the message date (RFC 3339).
             until: Upper bound on the message date (RFC 3339).
+            sort: ``newest`` (default) or ``oldest``, by each conversation's
+                latest matching message. Keep it the same across pages.
+            read_state: ``unread`` (threads with an unread matching message)
+                or ``read`` (every matching message read); omit for both.
+            waiting_on_me: ``True`` lists conversations whose last Inbox or
+                Sent message came from outside the workspace and is still in
+                Inbox. Use it with ``folder="inbox"`` or *email_ids*; message
+                searches, other folders, *include_archived*, *direction* and
+                *awaiting_reply* are refused with ``invalid_filter``.
         """
         return self._get_api_list(
             "/unibox",
@@ -1224,6 +1282,9 @@ class AsyncUnibox(AsyncAPIResource):
                 contact_id=contact_id,
                 since=since,
                 until=until,
+                sort=sort,
+                read_state=read_state,
+                waiting_on_me=waiting_on_me,
             ),
             options=options,
         )
@@ -1604,11 +1665,25 @@ class AsyncUnibox(AsyncAPIResource):
 
     # -- inbox agent drafts --------------------------------------------------
     def list_agent_drafts(
-        self, *, options: RequestOptions | None = None
+        self,
+        *,
+        thread_id: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
     ) -> AsyncPaginator[AgentDraft]:
-        """List the inbox agent's pending drafts, newest first."""
+        """List the inbox agent's pending drafts, newest first.
+
+        Without *thread_id* this is up to 100 pending drafts across the
+        workspace. Requires the ``read_unibox`` scope.
+
+        Args:
+            thread_id: Only the pending drafts of this conversation.
+            options: Per-request overrides.
+        """
         return self._get_api_list(
-            "/unibox/agent-drafts", model=AgentDraft, options=options
+            "/unibox/agent-drafts",
+            model=AgentDraft,
+            query=drop_not_given({"thread_id": thread_id}),
+            options=options,
         )
 
     async def approve_agent_draft(

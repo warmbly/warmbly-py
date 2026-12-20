@@ -62,6 +62,7 @@ __all__ = [
     "StoreDomainSearch",
     "StoreLimits",
     "StoreMailAuth",
+    "StoreMailServer",
     "StoreMailbox",
     "StoreNextBundle",
     "StoreOrder",
@@ -160,6 +161,8 @@ class StoreStatus(BaseModel):
     ``store_sales_paused``), and ``mailbox_orders_paused`` while new mailboxes
     cannot be ordered (``503`` ``mailbox_orders_paused``; domains alone still
     can). Everything already bought keeps working either way.
+    ``after_first_year_increase_micros`` is what each mailbox's monthly price
+    rises by from its second year (``None`` when it does not rise).
     """
 
     enabled: bool | None = None
@@ -174,6 +177,7 @@ class StoreStatus(BaseModel):
     metered: bool | None = None
     currency: str | None = None
     mailbox_monthly_micros: int | None = None
+    after_first_year_increase_micros: int | None = None
     domain_markup: str | None = None
     limits: StoreLimits | None = None
     providers: Sequence[str] = []
@@ -257,13 +261,18 @@ class StorePayment(BaseModel):
 
 
 class StoreQuote(BaseModel):
-    """A priced cart, frozen until ``expires_at``."""
+    """A priced cart, frozen until ``expires_at``.
+
+    ``after_first_year_increase_micros`` is how much the monthly mailbox
+    total rises after the first year (``None`` when it does not).
+    """
 
     id: str
     expires_at: str | None = None
     lines: Sequence[StoreQuoteLine] = []
     due_now_micros: int | None = None
     recurring_monthly_micros: int | None = None
+    after_first_year_increase_micros: int | None = None
     yearly_domain_renewal_micros: int | None = None
     payment: StorePayment | None = None
 
@@ -412,7 +421,9 @@ class StoreDomain(BaseModel):
 
     ``source`` is ``purchased`` or ``connected``. ``renewable`` marks a
     purchased domain that renewal, ``auto_renew`` and transfer-out apply to.
-    ``dns`` is filled by :meth:`Store.retrieve_domain` only.
+    ``dns`` is filled by :meth:`Store.retrieve_domain` only. ``parent_domain``
+    is a subdomain's parent, whose DNS holds its records, and ``None`` for any
+    other domain.
     """
 
     id: str
@@ -449,7 +460,10 @@ class StoreMailbox(BaseModel):
     :meth:`Store.microsoft_consent`), and ``action_reason`` says why the
     automatic approval left it to them. ``paused`` means sending and warmup
     stopped because the workspace has no plan; the mailbox still bills.
-    ``photo`` is ``none``, ``pending`` or ``set``.
+    ``photo`` is ``none``, ``pending`` or ``set``. ``failure_reason`` is
+    ``domain_in_use`` on a failed Google mailbox whose domain already has a
+    Google Workspace subscription. ``after_first_year_monthly_micros`` is the
+    monthly price from the mailbox's second year, when it differs.
     """
 
     id: str
@@ -462,6 +476,7 @@ class StoreMailbox(BaseModel):
     is_admin: bool | None = None
     paused: bool | None = None
     monthly_micros: int | None = None
+    after_first_year_monthly_micros: int | None = None
     paid_through: str | None = None
     cancels_at: str | None = None
     cancelled_at: str | None = None
@@ -469,6 +484,7 @@ class StoreMailbox(BaseModel):
     connect_state: str | None = None
     action_required: str | None = None
     action_reason: str | None = None
+    failure_reason: str | None = None
     photo: str | None = None
     created_at: str | None = None
 
@@ -489,7 +505,9 @@ class StoreOrder(BaseModel):
     """One checkout and its live progress.
 
     ``status`` is ``charging``, ``processing``, ``completed``,
-    ``partially_failed`` or ``failed``.
+    ``partially_failed`` or ``failed``. ``mailbox_count``,
+    ``recurring_monthly_micros`` and ``after_first_year_increase_micros``
+    summarize the mailboxes the order bought, when it bought any.
     """
 
     id: str
@@ -499,6 +517,9 @@ class StoreOrder(BaseModel):
     due_now_micros: int | None = None
     charged_micros: int | None = None
     refunded_micros: int | None = None
+    mailbox_count: int | None = None
+    recurring_monthly_micros: int | None = None
+    after_first_year_increase_micros: int | None = None
     steps: Sequence[StoreOrderStep] = []
     domains: Sequence[StoreDomain] = []
     mailboxes: Sequence[StoreMailbox] = []
@@ -514,11 +535,27 @@ class StoreTransferOut(BaseModel):
     auth_code: str | None = Field(default=None, repr=False)
 
 
+class StoreMailServer(BaseModel):
+    """An IMAP or SMTP server a purchased mailbox signs in to.
+
+    ``security`` is how the connection is secured, for example ``ssl`` or
+    ``starttls``.
+    """
+
+    host: str | None = None
+    port: int | None = None
+    security: str | None = None
+
+
 class StoreSignIn(BaseModel):
     """A purchased mailbox's sign-in.
 
     For the admin mailbox ``admin_console_url`` opens the Workspace or tenant
-    admin console. ``password`` is kept out of ``repr``.
+    admin console. ``app_password`` is what IMAP and SMTP accept for a Google
+    mailbox (empty when they take ``password``), and ``imap`` and ``smtp`` are
+    the servers to use. ``totp_secret`` and ``totp_code`` (valid until
+    ``totp_expires_at``) answer a second-factor prompt when the mailbox has
+    one. Every secret is kept out of ``repr``.
     """
 
     email: str | None = None
@@ -526,6 +563,12 @@ class StoreSignIn(BaseModel):
     password: str | None = Field(default=None, repr=False)
     login_url: str | None = None
     admin_console_url: str | None = None
+    app_password: str | None = Field(default=None, repr=False)
+    imap: StoreMailServer | None = None
+    smtp: StoreMailServer | None = None
+    totp_secret: str | None = Field(default=None, repr=False)
+    totp_code: str | None = Field(default=None, repr=False)
+    totp_expires_at: str | None = None
 
 
 class StorePhoto(BaseModel):

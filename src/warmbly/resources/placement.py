@@ -142,9 +142,16 @@ class PlacementTest(BaseModel):
 
     ``status`` is ``running``, ``completed``, ``cancelled`` or ``failed``;
     ``origin`` is ``manual``, ``monitor``, ``admin``, ``remote`` or ``batch``;
-    ``panel`` is ``instance``, ``workspace`` or ``cloud``; ``pace`` is
-    ``spaced`` or ``quick``. ``body_html`` and ``body_plain`` are left out of
-    lists. ``compare_group_id`` links the two halves of a tracking comparison.
+    ``panel`` is ``instance``, ``workspace``, ``cloud`` or ``managed``;
+    ``pace`` is ``spaced`` or ``quick``. ``body_html`` and ``body_plain`` are
+    left out of lists. ``compare_group_id`` links the two halves of a tracking
+    comparison.
+
+    A ``managed`` test reports only provider totals: ``managed_providers``
+    names the providers chosen, ``gap_minutes`` the spaced gap, and
+    ``managed_incomplete`` is ``True`` for a failed or cancelled one, whose
+    empty totals say nothing about placement. While it runs every copy counts
+    as pending and ``families`` stays empty.
     """
 
     id: str
@@ -167,6 +174,7 @@ class PlacementTest(BaseModel):
     status: str | None = None
     error: str | None = None
     pace: str | None = None
+    gap_minutes: int | None = None
     credits_charged: int | None = None
     credits_refunded: int | None = None
     credits_settled_at: str | None = None
@@ -174,6 +182,8 @@ class PlacementTest(BaseModel):
     refunded_usd: float | None = None
     created_at: str | None = None
     finished_at: str | None = None
+    managed_incomplete: bool | None = None
+    managed_providers: Sequence[str] = []
     summary: PlacementCounts | None = None
     families: Sequence[PlacementFamilyCounts] = []
 
@@ -239,8 +249,8 @@ class PlacementPanelFamily(BaseModel):
 class PlacementPanel(BaseModel):
     """Whether the workspace can test on a seed panel.
 
-    ``panel`` is ``instance``, ``workspace`` or ``cloud``. ``reason`` explains
-    an unavailable panel in one sentence. ``metered`` panels count against the
+    ``panel`` is ``instance``, ``workspace``, ``cloud`` or ``managed``.
+    ``reason`` explains an unavailable panel in one sentence. ``metered`` panels count against the
     monthly allowance.
     """
 
@@ -271,9 +281,20 @@ class PlacementUsage(BaseModel):
 
 
 class PlacementOverview(BaseModel):
-    """What a workspace can test on and how much allowance is left."""
+    """What a workspace can test on and how much allowance is left.
+
+    ``panels`` lists the dedicated panels batches and monitors use.
+    ``managed_enabled`` says whether the hosted managed network can be checked
+    at all (``None`` from an older server). ``managed`` is present only when
+    the overview was read with a ``sender_account_id``: its ``seeds`` is the
+    largest complete managed test that mailbox can run now (``8`` for both
+    providers, ``4`` for one, ``0`` for none) and each of its ``families`` can
+    be picked on its own.
+    """
 
     panels: Sequence[PlacementPanel] = []
+    managed: PlacementPanel | None = None
+    managed_enabled: bool | None = None
     usage: PlacementUsage | None = None
     workspace_seeds: int | None = None
     seeds_per_test: int | None = None
@@ -549,6 +570,7 @@ def _test_body(
     seed_ids: NotGivenOr[Sequence[str]],
     families: NotGivenOr[Sequence[str]],
     pace: NotGivenOr[str],
+    gap_minutes: NotGivenOr[int],
     max_usd: NotGivenOr[float],
     max_credits: NotGivenOr[int],
 ) -> dict[str, Any]:
@@ -566,6 +588,7 @@ def _test_body(
             "seed_ids": seed_ids,
             "families": families,
             "pace": pace,
+            "gap_minutes": gap_minutes,
             "max_usd": max_usd,
             "max_credits": max_credits,
         }
@@ -640,15 +663,22 @@ class Placement(SyncAPIResource):
     def overview(
         self,
         *,
+        sender_account_id: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> PlacementOverviewEnvelope:
         """Get the seed panels the workspace can test on and its monthly allowance.
 
         Requires the ``read_analytics`` scope.
+
+        Args:
+            sender_account_id: Also check the managed network for this
+                mailbox (reported on ``managed``). Nothing is reserved.
+            options: Per-request overrides.
         """
         return self._get(
             "/placement/overview",
             cast_to=PlacementOverviewEnvelope,
+            query=drop_not_given({"sender_account_id": sender_account_id}),
             options=options,
         )
 
@@ -708,6 +738,7 @@ class Placement(SyncAPIResource):
         seed_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         families: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         pace: NotGivenOr[str] = NOT_GIVEN,
+        gap_minutes: NotGivenOr[int] = NOT_GIVEN,
         max_usd: NotGivenOr[float] = NOT_GIVEN,
         max_credits: NotGivenOr[int] = NOT_GIVEN,
         options: RequestOptions | None = None,
@@ -731,12 +762,20 @@ class Placement(SyncAPIResource):
             body_plain: Plain-text body.
             tracking: ``campaign`` (default), ``on``, ``off`` or ``compare``
                 (one untracked and one tracked test to the same seeds).
-            panel: ``instance`` (default), ``workspace`` or ``cloud``.
+            panel: ``instance`` (default), ``workspace``, ``cloud`` or
+                ``managed`` (the hosted network: a reviewed plain-text copy to
+                four other customers' mailboxes at each chosen provider, one
+                such test per workspace every seven days).
             seed_ids: Only with ``panel="workspace"``: send to exactly these
                 seed inboxes.
-            families: Only seeds at these provider families.
-            pace: ``spaced`` (default, about 60 seconds between copies) or
-                ``quick`` (about 8 seconds).
+            families: Only seeds at these provider families. With
+                ``panel="managed"``, ``google_workspace``, ``microsoft365`` or
+                both (the default when omitted).
+            pace: ``spaced`` (default, about 60 seconds between copies, or
+                *gap_minutes* on a managed test) or ``quick`` (about 8
+                seconds).
+            gap_minutes: Only for a spaced managed test: whole minutes from 5
+                to 60 between copies (default 10), plus 20 to 60 seconds.
             max_usd: The most to pay when the month's free tests are used up.
             max_credits: The legacy form of ``max_usd``, read only when
                 ``max_usd`` is absent.
@@ -757,6 +796,7 @@ class Placement(SyncAPIResource):
                 seed_ids=seed_ids,
                 families=families,
                 pace=pace,
+                gap_minutes=gap_minutes,
                 max_usd=max_usd,
                 max_credits=max_credits,
             ),
@@ -1076,15 +1116,22 @@ class AsyncPlacement(AsyncAPIResource):
     async def overview(
         self,
         *,
+        sender_account_id: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> PlacementOverviewEnvelope:
         """Get the seed panels the workspace can test on and its monthly allowance.
 
         Requires the ``read_analytics`` scope.
+
+        Args:
+            sender_account_id: Also check the managed network for this
+                mailbox (reported on ``managed``). Nothing is reserved.
+            options: Per-request overrides.
         """
         return await self._get(
             "/placement/overview",
             cast_to=PlacementOverviewEnvelope,
+            query=drop_not_given({"sender_account_id": sender_account_id}),
             options=options,
         )
 
@@ -1144,6 +1191,7 @@ class AsyncPlacement(AsyncAPIResource):
         seed_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         families: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         pace: NotGivenOr[str] = NOT_GIVEN,
+        gap_minutes: NotGivenOr[int] = NOT_GIVEN,
         max_usd: NotGivenOr[float] = NOT_GIVEN,
         max_credits: NotGivenOr[int] = NOT_GIVEN,
         options: RequestOptions | None = None,
@@ -1167,12 +1215,20 @@ class AsyncPlacement(AsyncAPIResource):
             body_plain: Plain-text body.
             tracking: ``campaign`` (default), ``on``, ``off`` or ``compare``
                 (one untracked and one tracked test to the same seeds).
-            panel: ``instance`` (default), ``workspace`` or ``cloud``.
+            panel: ``instance`` (default), ``workspace``, ``cloud`` or
+                ``managed`` (the hosted network: a reviewed plain-text copy to
+                four other customers' mailboxes at each chosen provider, one
+                such test per workspace every seven days).
             seed_ids: Only with ``panel="workspace"``: send to exactly these
                 seed inboxes.
-            families: Only seeds at these provider families.
-            pace: ``spaced`` (default, about 60 seconds between copies) or
-                ``quick`` (about 8 seconds).
+            families: Only seeds at these provider families. With
+                ``panel="managed"``, ``google_workspace``, ``microsoft365`` or
+                both (the default when omitted).
+            pace: ``spaced`` (default, about 60 seconds between copies, or
+                *gap_minutes* on a managed test) or ``quick`` (about 8
+                seconds).
+            gap_minutes: Only for a spaced managed test: whole minutes from 5
+                to 60 between copies (default 10), plus 20 to 60 seconds.
             max_usd: The most to pay when the month's free tests are used up.
             max_credits: The legacy form of ``max_usd``, read only when
                 ``max_usd`` is absent.
@@ -1193,6 +1249,7 @@ class AsyncPlacement(AsyncAPIResource):
                 seed_ids=seed_ids,
                 families=families,
                 pace=pace,
+                gap_minutes=gap_minutes,
                 max_usd=max_usd,
                 max_credits=max_credits,
             ),

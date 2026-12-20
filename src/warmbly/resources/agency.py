@@ -140,7 +140,9 @@ class AgencyRecord(BaseModel):
     ``incomplete_expired`` or ``paused``. ``role`` is the caller's role
     (``owner``, ``admin`` or ``member``) when listed for a user, and
     ``billing_interval`` is ``month`` or ``year`` while a subscription is in
-    force.
+    force. ``can_add_clients`` is ``True`` while a plan is in force (or the
+    instance does not bill agencies); without one, adding a client answers
+    ``402`` ``agency_plan_required``.
     """
 
     id: str
@@ -157,6 +159,7 @@ class AgencyRecord(BaseModel):
     role: str | None = None
     client_count: int | None = None
     has_billing: bool | None = None
+    can_add_clients: bool | None = None
     granted: AgencyGrant | None = None
     billing_interval: str | None = None
 
