@@ -1,1 +1,0 @@
-Added `social.account_capacity` for how a social account's day is shared between campaigns, and `social.resume_invites` to lift a LinkedIn invitation pause. `SocialAccount.invite_pause`, `SocialPrice.included_accounts`, `included` on the connect quote and account billing, and `SocialLinkStart.session_id` are now read.

@@ -1,1 +1,0 @@
-Added `campaigns.record_external_reply`, `bulk_record_external_replies` and `undo_external_reply` for replies received outside Warmbly (a call, a text, LinkedIn). `ContactCampaignState` carries the current one as `external_reply`.
