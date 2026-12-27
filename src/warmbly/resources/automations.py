@@ -206,18 +206,32 @@ class Automations(SyncAPIResource):
         *,
         data: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
         skip_node_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        expected_updated_at: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> AutomationDryRun:
         """Dry-run an automation. Performs no actions.
 
+        AI steps do call the model, so a test that reaches one can use the
+        workspace's AI allowance.
+
         Args:
             data: A sample trigger payload. Omit to let the server build one.
             skip_node_ids: Nodes to skip during the trace.
+            expected_updated_at: The automation's ``updated_at`` as you read
+                it. The test runs only while it is still that revision, and
+                otherwise answers ``409`` ``automation_changed``. An older
+                server ignores it.
         """
         return self._post(
             f"/automations/{automation_id}/test",
             cast_to=AutomationDryRun,
-            body=drop_not_given({"data": data, "skip_node_ids": skip_node_ids}),
+            body=drop_not_given(
+                {
+                    "data": data,
+                    "skip_node_ids": skip_node_ids,
+                    "expected_updated_at": expected_updated_at,
+                }
+            ),
             options=options,
         )
 
@@ -356,18 +370,32 @@ class AsyncAutomations(AsyncAPIResource):
         *,
         data: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
         skip_node_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        expected_updated_at: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> AutomationDryRun:
         """Dry-run an automation. Performs no actions.
 
+        AI steps do call the model, so a test that reaches one can use the
+        workspace's AI allowance.
+
         Args:
             data: A sample trigger payload. Omit to let the server build one.
             skip_node_ids: Nodes to skip during the trace.
+            expected_updated_at: The automation's ``updated_at`` as you read
+                it. The test runs only while it is still that revision, and
+                otherwise answers ``409`` ``automation_changed``. An older
+                server ignores it.
         """
         return await self._post(
             f"/automations/{automation_id}/test",
             cast_to=AutomationDryRun,
-            body=drop_not_given({"data": data, "skip_node_ids": skip_node_ids}),
+            body=drop_not_given(
+                {
+                    "data": data,
+                    "skip_node_ids": skip_node_ids,
+                    "expected_updated_at": expected_updated_at,
+                }
+            ),
             options=options,
         )
 

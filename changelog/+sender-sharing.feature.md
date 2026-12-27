@@ -1,0 +1,1 @@
+Campaigns that share a mailbox can now say how they split it: `priority`, `allocation_mode`, `allocation_weight` and `reserved_slots` on create, update, `campaigns.estimate` and the `Campaign` model. Added `campaigns.sender_capacity` to see each mailbox's day by campaign and preview a change without saving it.

@@ -55,6 +55,10 @@ __all__ = [
     "SocialCampaignRef",
     "SocialCampaignStats",
     "SocialCapability",
+    "SocialCapacity",
+    "SocialCapacityAction",
+    "SocialCapacityCampaign",
+    "SocialCapacityQueued",
     "SocialChannel",
     "SocialChannelStats",
     "SocialChannels",
@@ -116,11 +120,13 @@ class SocialPrice(BaseModel):
     """One account's monthly price.
 
     ``tier`` is ``standard``, ``agency`` or ``agency_pro``; one price covers
-    every channel.
+    every channel. ``included_accounts`` is how many accounts the workspace's
+    plan covers in total, ``None`` when it covers none.
     """
 
     monthly_micros: int | None = None
     tier: str | None = None
+    included_accounts: int | None = None
 
 
 class SocialStatus(BaseModel):
@@ -194,9 +200,14 @@ class SocialChannels(BaseModel):
 
 
 class SocialLinkStart(BaseModel):
-    """GraphKit's page where the customer approves linking a workspace they administer."""
+    """GraphKit's page where the customer approves linking a workspace they administer.
+
+    ``session_id`` is what :meth:`Social.complete_link` takes, for a client
+    that cannot receive the page's return. An older server omits it.
+    """
 
     url: str | None = None
+    session_id: str | None = None
     expires_at: str | None = None
 
 
@@ -253,10 +264,14 @@ class SocialInmailCredits(BaseModel):
 
 
 class SocialAccountBilling(BaseModel):
-    """How the account is paid for: ``mode`` is ``store`` (Warmbly bills it) or ``linked``."""
+    """How the account is paid for: ``mode`` is ``store`` (Warmbly bills it) or ``linked``.
+
+    ``included`` is ``True`` when the workspace's plan covers the account.
+    """
 
     mode: str | None = None
     monthly_micros: int | None = None
+    included: bool | None = None
     paid_through: str | None = None
     unpaid_since: str | None = None
 
@@ -269,12 +284,15 @@ class SocialAccount(BaseModel):
     ``limits``, ``weekly_limits``, ``limit_ceilings`` (daily) and
     ``weekly_limit_ceilings`` are maps keyed by action type, holding only the
     channel's actions. ``licences`` and ``inmail_credits`` are LinkedIn only.
+    ``invite_pause`` is why LinkedIn invitations are paused on an account that
+    otherwise stays ``active``; :meth:`Social.resume_invites` lifts it.
     """
 
     id: str
     channel: str | None = None
     status: str | None = None
     status_reason: str | None = None
+    invite_pause: str | None = None
     display_name: str | None = None
     headline: str | None = None
     avatar_url: str | None = None
@@ -307,7 +325,8 @@ class SocialConnectQuote(BaseModel):
     ``payment`` is the store's payment preview (``balance_micros``,
     ``from_balance_micros``, ``card_charge_micros``, ``balance_after_micros``,
     ``card``, ``needs_payment_method``, ``auto_reload``). A reconnect, a linked
-    workspace and an instance that charges nothing are ``free``.
+    workspace and an instance that charges nothing are ``free``. ``included``
+    is ``True`` when the plan covers the account; a quote does not reserve it.
     """
 
     monthly_micros: int | None = None
@@ -315,6 +334,70 @@ class SocialConnectQuote(BaseModel):
     due_now_micros: int | None = None
     payment: dict[str, Any] | None = None
     free: bool | None = None
+    included: bool | None = None
+
+
+class SocialCapacityAction(BaseModel):
+    """One action type's limits and use on an account."""
+
+    type: str | None = None
+    daily_limit: int | None = Field(default=None, alias="dailyLimit")
+    used: int | None = None
+    remaining: int | None = None
+    weekly_limit: int | None = Field(default=None, alias="weeklyLimit")
+    weekly_used: int | None = Field(default=None, alias="weeklyUsed")
+
+
+class SocialCapacityCampaign(BaseModel):
+    """One campaign's share of an account's day for one action.
+
+    ``campaign_id`` is ``other`` for campaigns outside this workspace.
+    ``expected_today`` and ``previous_expected_today`` both include actions
+    already used; comparing them shows what a previewed launch changes.
+    """
+
+    campaign_id: str | None = Field(default=None, alias="campaignId")
+    name: str | None = None
+    priority: str | None = None
+    allocation_mode: str | None = Field(default=None, alias="allocationMode")
+    allocation_weight: int | None = Field(default=None, alias="allocationWeight")
+    reserved_slots: int | None = Field(default=None, alias="reservedSlots")
+    action: str | None = None
+    used: int | None = None
+    expected_today: int | None = Field(default=None, alias="expectedToday")
+    previous_expected_today: int | None = Field(
+        default=None, alias="previousExpectedToday"
+    )
+    demand: int | None = None
+    next_at: str | None = Field(default=None, alias="nextAt")
+    reason: str | None = None
+
+
+class SocialCapacityQueued(BaseModel):
+    """One estimated upcoming action."""
+
+    campaign_id: str | None = Field(default=None, alias="campaignId")
+    name: str | None = None
+    action: str | None = None
+    follow_up: bool | None = Field(default=None, alias="followUp")
+    at: str | None = None
+
+
+class SocialCapacity(BaseModel):
+    """How a social account's day is shared between campaigns.
+
+    ``status`` is the account's status and ``as_of`` when the figures were
+    read. The API sends these keys in camelCase; the attributes are
+    snake_case.
+    """
+
+    account_id: str | None = Field(default=None, alias="accountId")
+    timezone: str | None = None
+    as_of: str | None = Field(default=None, alias="asOf")
+    status: str | None = None
+    actions: Sequence[SocialCapacityAction] = []
+    campaigns: Sequence[SocialCapacityCampaign] = []
+    queue: Sequence[SocialCapacityQueued] = []
 
 
 class SocialCheckpointChoice(BaseModel):
@@ -1353,6 +1436,45 @@ class Social(SyncAPIResource):
             options=options,
         )
 
+    def resume_invites(
+        self, account_id: str, *, options: RequestOptions | None = None
+    ) -> SocialAccount:
+        """Resume invitations on a LinkedIn account that has them paused.
+
+        Starts a fresh acceptance sample. It cannot lift a pause of the whole
+        account; use :meth:`resume_account` for that. Requires the
+        ``MANAGE_SOCIAL`` API permission and the member's ``manage_emails``.
+        """
+        return self._post(
+            f"/social/accounts/{account_id}/resume-invites",
+            cast_to=SocialAccount,
+            options=options,
+        )
+
+    def account_capacity(
+        self,
+        account_id: str,
+        *,
+        campaign_id: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> SocialCapacity:
+        """See how an account's daily actions are shared between campaigns.
+
+        Requires the ``READ_SOCIAL`` and ``READ_CAMPAIGNS`` API permissions
+        and the member's ``manage_emails`` and ``view_campaigns``.
+
+        Args:
+            account_id: The social account.
+            campaign_id: Preview launching this saved campaign. The live queue
+                is left unchanged.
+        """
+        return self._get(
+            f"/social/accounts/{account_id}/capacity",
+            cast_to=SocialCapacity,
+            query={"campaign_id": campaign_id},
+            options=options,
+        )
+
     def resync_account(
         self, account_id: str, *, options: RequestOptions | None = None
     ) -> SocialAccount:
@@ -2222,6 +2344,45 @@ class AsyncSocial(AsyncAPIResource):
         return await self._post(
             f"/social/accounts/{account_id}/resume",
             cast_to=SocialAccount,
+            options=options,
+        )
+
+    async def resume_invites(
+        self, account_id: str, *, options: RequestOptions | None = None
+    ) -> SocialAccount:
+        """Resume invitations on a LinkedIn account that has them paused.
+
+        Starts a fresh acceptance sample. It cannot lift a pause of the whole
+        account; use :meth:`resume_account` for that. Requires the
+        ``MANAGE_SOCIAL`` API permission and the member's ``manage_emails``.
+        """
+        return await self._post(
+            f"/social/accounts/{account_id}/resume-invites",
+            cast_to=SocialAccount,
+            options=options,
+        )
+
+    async def account_capacity(
+        self,
+        account_id: str,
+        *,
+        campaign_id: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> SocialCapacity:
+        """See how an account's daily actions are shared between campaigns.
+
+        Requires the ``READ_SOCIAL`` and ``READ_CAMPAIGNS`` API permissions
+        and the member's ``manage_emails`` and ``view_campaigns``.
+
+        Args:
+            account_id: The social account.
+            campaign_id: Preview launching this saved campaign. The live queue
+                is left unchanged.
+        """
+        return await self._get(
+            f"/social/accounts/{account_id}/capacity",
+            cast_to=SocialCapacity,
+            query={"campaign_id": campaign_id},
             options=options,
         )
 

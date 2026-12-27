@@ -39,6 +39,8 @@ __all__ = [
     "GeneratedDraft",
     "Message",
     "MessagePreview",
+    "ReplyHistory",
+    "ReplyHistoryMessage",
     "ScheduledSend",
     "ScheduledSendCancelled",
     "SeenResult",
@@ -57,6 +59,16 @@ class MessagePreview(BaseModel):
 
     ``ai_draft_skip_reason`` can appear on :meth:`Unibox.thread` rows when the
     inbox agent chose not to draft a reply to that message.
+
+    :meth:`Unibox.thread` rows also carry what a reply needs: ``message_id``
+    (the RFC ``Message-ID``, for *in_reply_to*), ``cc``, ``reply_to`` and
+    ``reply_parent_id``, the stored message this one directly answers.
+    ``exclude_from_reply`` marks a draft or a forward filed into the
+    conversation, which is not part of its reply chain. ``sent_copy`` says the
+    row sits in Sent; it does not prove who wrote it. ``answers_mailbox_id``
+    is the sending mailbox when the reply reached a shared reply inbox.
+    ``campaign_id`` appears on list rows whose conversation belongs to a
+    campaign.
     """
 
     id: str
@@ -72,6 +84,14 @@ class MessagePreview(BaseModel):
     has_unread: bool | None = None
     labels: Sequence[dict[str, Any]] = []
     ai_draft_skip_reason: str | None = None
+    answers_mailbox_id: str | None = None
+    sent_copy: bool | None = None
+    message_id: str | None = None
+    reply_parent_id: str | None = None
+    cc: Sequence[str] = []
+    reply_to: Sequence[str] = []
+    exclude_from_reply: bool | None = None
+    campaign_id: str | None = None
 
 
 class Message(BaseModel):
@@ -108,6 +128,27 @@ class Message(BaseModel):
     body_plain: str | None = None
     body_html: str | None = None
     body_truncated: bool | None = None
+
+
+class ReplyHistoryMessage(BaseModel):
+    """One earlier message a quoted reply can carry."""
+
+    id: str
+    from_: str | None = Field(default=None, alias="from")
+    date: str | None = None
+    body_plain: str | None = None
+
+
+class ReplyHistory(BaseModel):
+    """Earlier messages missing from a message's own quote, nearest parent first.
+
+    ``notice`` is ``limited`` (the list was cut at 11 messages or 48,000
+    bytes), ``unlinked`` (a parent could not be matched), ``unavailable`` (a
+    stored body could not be read) or ``None``.
+    """
+
+    messages: Sequence[ReplyHistoryMessage] = []
+    notice: str | None = None
 
 
 class UnseenCount(BaseModel):
@@ -256,7 +297,9 @@ class AgentDraft(BaseModel):
     ``model`` is the writer: the agent's model, or the ``source`` label an API
     key gave. ``confidence`` is 0 to 1. ``status`` is ``pending``,
     ``approved`` or ``discarded``; the approved send goes out as the mailbox's
-    owner (``owner_user_id``).
+    owner (``owner_user_id``). ``automatic_reply`` is ``interested``,
+    ``details`` or ``meeting`` when a workspace rule will send the draft by
+    itself; discard it while it is pending to stop that.
     """
 
     id: str
@@ -275,6 +318,7 @@ class AgentDraft(BaseModel):
     in_reply_to: str | None = None
     body: str | None = None
     intent_class: str | None = None
+    automatic_reply: str | None = None
     confidence: float | None = None
     model: str | None = None
     status: str | None = None
@@ -431,6 +475,9 @@ def _reply_body(
     thread_id: NotGivenOr[str],
     send_mode: NotGivenOr[str],
     scheduled_at: NotGivenOr[str],
+    forward_message_id: NotGivenOr[str],
+    quote_message_id: NotGivenOr[str],
+    quote_history_ids: NotGivenOr[Sequence[str]],
 ) -> dict[str, Any]:
     return drop_not_given(
         {
@@ -445,6 +492,11 @@ def _reply_body(
             "thread_id": thread_id,
             "send_mode": send_mode,
             "scheduled_at": scheduled_at,
+            "forward_message_id": forward_message_id,
+            "quote_message_id": quote_message_id,
+            "quote_history_ids": (
+                list(quote_history_ids) if is_given(quote_history_ids) else NOT_GIVEN
+            ),
         }
     )
 
@@ -663,10 +715,46 @@ class Unibox(SyncAPIResource):
         )
 
     def retrieve(
-        self, message_id: str, *, options: RequestOptions | None = None
+        self,
+        message_id: str,
+        *,
+        mark_seen: NotGivenOr[bool] = NOT_GIVEN,
+        options: RequestOptions | None = None,
     ) -> Message:
-        """Retrieve a single message by id."""
-        return self._get(f"/unibox/{message_id}", cast_to=Message, options=options)
+        """Retrieve a single message by id.
+
+        Opening a message marks it read, here and in the mailbox itself.
+        Requires the ``READ_UNIBOX`` permission.
+
+        Args:
+            message_id: The stored message id.
+            mark_seen: ``False`` leaves the read state unchanged. An older
+                server ignores it.
+        """
+        return self._get(
+            f"/unibox/{message_id}",
+            cast_to=Message,
+            query={"mark_seen": mark_seen},
+            options=options,
+        )
+
+    def reply_history(
+        self, message_id: str, *, options: RequestOptions | None = None
+    ) -> ReplyHistory:
+        """Preview the earlier messages a quoted reply can carry.
+
+        Review the text, then pass the ids in order to :meth:`reply` as
+        *quote_history_ids*, with *message_id* as *quote_message_id*. Leaves
+        every read state unchanged. Requires the ``READ_UNIBOX`` permission.
+
+        Args:
+            message_id: The stored message being answered.
+        """
+        return self._get(
+            f"/unibox/{message_id}/reply-history",
+            cast_to=ReplyHistory,
+            options=options,
+        )
 
     def thread(
         self,
@@ -794,9 +882,15 @@ class Unibox(SyncAPIResource):
         thread_id: NotGivenOr[str] = NOT_GIVEN,
         send_mode: NotGivenOr[str] = NOT_GIVEN,
         scheduled_at: NotGivenOr[str] = NOT_GIVEN,
+        forward_message_id: NotGivenOr[str] = NOT_GIVEN,
+        quote_message_id: NotGivenOr[str] = NOT_GIVEN,
+        quote_history_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> SendResult:
-        """Send a reply from a connected mailbox.
+        """Send a reply, or forward a stored message, from a connected mailbox.
+
+        Requires the ``WRITE_UNIBOX`` permission, plus ``READ_UNIBOX`` to
+        forward or quote a message.
 
         Args:
             email_account_id: The mailbox to send from.
@@ -809,6 +903,15 @@ class Unibox(SyncAPIResource):
             send_mode: ``"instant"`` (the default) or ``"scheduled"``.
             scheduled_at: When to send, for ``send_mode="scheduled"``
                 (RFC 3339).
+            forward_message_id: Makes this a forward of that stored message,
+                which goes out under the body and signature.
+            quote_message_id: Quote that stored message under the reply, the
+                way mail clients do. Ignored on a forward. A message whose
+                full body is not stored is not quoted.
+            quote_history_ids: Earlier messages to quote as well: the ids from
+                :meth:`reply_history`, in order. Needs *quote_message_id* and
+                its *thread_id*; a list that no longer matches answers
+                ``400``.
         """
         return self._post(
             "/unibox/reply",
@@ -825,6 +928,9 @@ class Unibox(SyncAPIResource):
                 thread_id=thread_id,
                 send_mode=send_mode,
                 scheduled_at=scheduled_at,
+                forward_message_id=forward_message_id,
+                quote_message_id=quote_message_id,
+                quote_history_ids=quote_history_ids,
             ),
             options=options,
         )
@@ -1001,6 +1107,7 @@ class Unibox(SyncAPIResource):
         draft_id: str,
         *,
         body: NotGivenOr[str] = NOT_GIVEN,
+        expected_subject: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> SendResult:
         """Approve an agent draft and send it.
@@ -1008,11 +1115,15 @@ class Unibox(SyncAPIResource):
         Args:
             draft_id: The draft to approve.
             body: An edited body to send instead of the drafted one.
+            expected_subject: The subject you reviewed (``""`` for none). The
+                draft is sent only while it still carries it, and otherwise
+                answers ``409`` ``draft_changed``. Needs *body*. An older
+                server ignores it.
         """
         return self._post(
             f"/unibox/agent-drafts/{draft_id}/approve",
             cast_to=SendResult,
-            body=drop_not_given({"body": body}),
+            body=drop_not_given({"body": body, "expected_subject": expected_subject}),
             options=options,
         )
 
@@ -1352,11 +1463,45 @@ class AsyncUnibox(AsyncAPIResource):
         )
 
     async def retrieve(
-        self, message_id: str, *, options: RequestOptions | None = None
+        self,
+        message_id: str,
+        *,
+        mark_seen: NotGivenOr[bool] = NOT_GIVEN,
+        options: RequestOptions | None = None,
     ) -> Message:
-        """Retrieve a single message by id."""
+        """Retrieve a single message by id.
+
+        Opening a message marks it read, here and in the mailbox itself.
+        Requires the ``READ_UNIBOX`` permission.
+
+        Args:
+            message_id: The stored message id.
+            mark_seen: ``False`` leaves the read state unchanged. An older
+                server ignores it.
+        """
         return await self._get(
-            f"/unibox/{message_id}", cast_to=Message, options=options
+            f"/unibox/{message_id}",
+            cast_to=Message,
+            query={"mark_seen": mark_seen},
+            options=options,
+        )
+
+    async def reply_history(
+        self, message_id: str, *, options: RequestOptions | None = None
+    ) -> ReplyHistory:
+        """Preview the earlier messages a quoted reply can carry.
+
+        Review the text, then pass the ids in order to :meth:`reply` as
+        *quote_history_ids*, with *message_id* as *quote_message_id*. Leaves
+        every read state unchanged. Requires the ``READ_UNIBOX`` permission.
+
+        Args:
+            message_id: The stored message being answered.
+        """
+        return await self._get(
+            f"/unibox/{message_id}/reply-history",
+            cast_to=ReplyHistory,
+            options=options,
         )
 
     def thread(
@@ -1489,9 +1634,15 @@ class AsyncUnibox(AsyncAPIResource):
         thread_id: NotGivenOr[str] = NOT_GIVEN,
         send_mode: NotGivenOr[str] = NOT_GIVEN,
         scheduled_at: NotGivenOr[str] = NOT_GIVEN,
+        forward_message_id: NotGivenOr[str] = NOT_GIVEN,
+        quote_message_id: NotGivenOr[str] = NOT_GIVEN,
+        quote_history_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> SendResult:
-        """Send a reply from a connected mailbox.
+        """Send a reply, or forward a stored message, from a connected mailbox.
+
+        Requires the ``WRITE_UNIBOX`` permission, plus ``READ_UNIBOX`` to
+        forward or quote a message.
 
         Args:
             email_account_id: The mailbox to send from.
@@ -1504,6 +1655,15 @@ class AsyncUnibox(AsyncAPIResource):
             send_mode: ``"instant"`` (the default) or ``"scheduled"``.
             scheduled_at: When to send, for ``send_mode="scheduled"``
                 (RFC 3339).
+            forward_message_id: Makes this a forward of that stored message,
+                which goes out under the body and signature.
+            quote_message_id: Quote that stored message under the reply, the
+                way mail clients do. Ignored on a forward. A message whose
+                full body is not stored is not quoted.
+            quote_history_ids: Earlier messages to quote as well: the ids from
+                :meth:`reply_history`, in order. Needs *quote_message_id* and
+                its *thread_id*; a list that no longer matches answers
+                ``400``.
         """
         return await self._post(
             "/unibox/reply",
@@ -1520,6 +1680,9 @@ class AsyncUnibox(AsyncAPIResource):
                 thread_id=thread_id,
                 send_mode=send_mode,
                 scheduled_at=scheduled_at,
+                forward_message_id=forward_message_id,
+                quote_message_id=quote_message_id,
+                quote_history_ids=quote_history_ids,
             ),
             options=options,
         )
@@ -1696,6 +1859,7 @@ class AsyncUnibox(AsyncAPIResource):
         draft_id: str,
         *,
         body: NotGivenOr[str] = NOT_GIVEN,
+        expected_subject: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> SendResult:
         """Approve an agent draft and send it.
@@ -1703,11 +1867,15 @@ class AsyncUnibox(AsyncAPIResource):
         Args:
             draft_id: The draft to approve.
             body: An edited body to send instead of the drafted one.
+            expected_subject: The subject you reviewed (``""`` for none). The
+                draft is sent only while it still carries it, and otherwise
+                answers ``409`` ``draft_changed``. Needs *body*. An older
+                server ignores it.
         """
         return await self._post(
             f"/unibox/agent-drafts/{draft_id}/approve",
             cast_to=SendResult,
-            body=drop_not_given({"body": body}),
+            body=drop_not_given({"body": body, "expected_subject": expected_subject}),
             options=options,
         )
 

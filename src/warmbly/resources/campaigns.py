@@ -53,6 +53,8 @@ __all__ = [
     "CampaignLeadCCList",
     "CampaignLeadCCSuggestion",
     "CampaignLeadHold",
+    "CampaignLeadHoldRead",
+    "CampaignLeadHolds",
     "CampaignLeadSupply",
     "CampaignLeadTimezones",
     "CampaignLeadZone",
@@ -84,6 +86,7 @@ __all__ = [
     "CampaignWarmupPlacement",
     "Campaigns",
     "CampaignsOverview",
+    "ExternalRepliesChanged",
     "LayoutSaved",
     "LeadEmailAIBlock",
     "LeadEmailCopy",
@@ -92,6 +95,12 @@ __all__ = [
     "LeadEmails",
     "LeadHold",
     "LeadStepOverride",
+    "SenderAction",
+    "SenderCampaign",
+    "SenderCapacity",
+    "SenderDay",
+    "SenderDemand",
+    "SenderDue",
     "WarmupCopyGroupPlacement",
     "WarmupCopyPlacement",
     "WarmupStepPlacement",
@@ -136,6 +145,15 @@ class Campaign(BaseModel):
     :meth:`Campaigns.retrieve` reports it, and it is ``None`` when the server
     could not read it. It does not cover a running campaign, which refuses a
     reorder with ``step_order_campaign_active`` either way.
+
+    ``priority`` (``high``, ``normal`` or ``low``), ``allocation_mode``
+    (``smart``, ``weighted`` or ``reserved``), ``allocation_weight`` and
+    ``reserved_slots`` decide the campaign's share of a mailbox it has in
+    common with other campaigns; :meth:`Campaigns.sender_capacity` shows the
+    result. ``exclude_contacted`` skips contacts another campaign already
+    reached, and ``max_per_company`` caps how many people at one company are
+    reached (``0`` is no cap). ``esp_rules`` maps a recipient provider to its
+    rule, over ``esp_match_mode``.
     """
 
     id: str
@@ -148,6 +166,12 @@ class Campaign(BaseModel):
     stop_on_reply: bool | None = None
     stop_on_meeting: bool | None = None
     stop_on_company_reply: bool | None = None
+    exclude_contacted: bool | None = None
+    max_per_company: int | None = None
+    priority: str | None = None
+    allocation_mode: str | None = None
+    allocation_weight: int | None = None
+    reserved_slots: int | None = None
     open_tracking: bool | None = None
     link_tracking: bool | None = None
     text_only: bool | None = None
@@ -184,6 +208,7 @@ class Campaign(BaseModel):
     warmup_graduation: bool | None = None
     review_leads: bool | None = None
     esp_match_mode: str | None = None
+    esp_rules: dict[str, dict[str, Any]] | None = None
     max_new_leads_per_day: int | None = None
     prioritize_new_leads: bool | None = None
     entry_delay_minutes: int | None = None
@@ -374,6 +399,8 @@ class CampaignTestEmail(BaseModel):
     recipient: str | None = None
     subject: str | None = None
     account_id: str | None = None
+    step_id: str | None = None
+    contact_id: str | None = None
 
 
 class CampaignLog(BaseModel):
@@ -422,6 +449,13 @@ class CampaignTemplatePreview(BaseModel):
     is the ``{"name", "email"}`` sender as recipients see it, present when an
     ``account_id`` was given, and ``attachments`` the files this send would
     carry, present when a ``campaign_id`` was.
+
+    ``ai_blocks`` lists the copy's AI blocks and whether this contact's copy
+    is written. ``lead`` is ``True`` when the contact is a lead of the
+    campaign and a ``step_id`` was given, and ``personalized`` when that lead
+    has their own copy of the step. With ``saved_copy``, ``variant_id`` names
+    the A/B arm rendered and ``missing`` the standard fields the contact
+    lacks. The API leaves all of these out when empty or false.
     """
 
     subject: str | None = None
@@ -431,6 +465,12 @@ class CampaignTemplatePreview(BaseModel):
     attachments: Sequence[dict[str, Any]] = []
     errors: Sequence[str] = []
     unresolved: Sequence[str] = []
+    ai_blocks: Sequence[LeadEmailAIBlock] = []
+    lead: bool | None = None
+    personalized: bool | None = None
+    saved_copy: bool | None = None
+    variant_id: str | None = None
+    missing: Sequence[str] = []
 
 
 class CampaignEstimateScenario(BaseModel):
@@ -572,7 +612,9 @@ class LeadHold(BaseModel):
     ``source`` is ``manual``, ``out_of_office``, ``inbox_tagging``, ``crm``,
     ``cc`` (the contact is copied on another lead's thread in the campaign) or
     ``review`` (waiting for a member to approve it in a review campaign; only
-    an approval or turning review off lifts it).
+    an approval or turning review off lifts it). An effective read can also
+    answer ``send_recovery``, while a step's send has not been confirmed yet;
+    it clears on its own.
     """
 
     since: str | None = None
@@ -587,6 +629,31 @@ class CampaignLeadHold(BaseModel):
     campaign_id: str | None = None
     contact_id: str | None = None
     hold: LeadHold | None = None
+
+
+class CampaignLeadHoldRead(BaseModel):
+    """One contact's row in :class:`CampaignLeadHolds`.
+
+    ``lead`` is ``False`` when the contact is not a lead of the campaign, and
+    ``hold`` is ``None`` when the lead is not held.
+    """
+
+    contact_id: str | None = None
+    lead: bool | None = None
+    hold: LeadHold | None = None
+
+
+class CampaignLeadHolds(BaseModel):
+    """The effective holds of many leads, from :meth:`Campaigns.bulk_lead_holds`."""
+
+    campaign_id: str | None = None
+    results: Sequence[CampaignLeadHoldRead] = []
+
+
+class ExternalRepliesChanged(BaseModel):
+    """How many external reply records a call wrote or undid."""
+
+    changed: int | None = None
 
 
 class CampaignLeadCC(BaseModel):
@@ -656,7 +723,11 @@ class CampaignSendWindow(BaseModel):
 
 
 class CampaignLeadSupply(BaseModel):
-    """How many leads are due to be sent to, and how many are waiting."""
+    """How many leads are due to be sent to, and how many are waiting.
+
+    ``waiting_on_provider_limit`` counts leads past today's ``daily_limit``
+    for their email provider under the campaign's ``esp_rules``.
+    """
 
     due_now: int | None = None
     due_later_today: int | None = None
@@ -665,9 +736,33 @@ class CampaignLeadSupply(BaseModel):
     waiting_on_condition: int | None = None
     held: int | None = None
     waiting_on_sender: int | None = None
+    waiting_on_provider_limit: int | None = None
     new_leads_started_today: int | None = None
     max_new_leads_per_day: int | None = None
     next_due_at: str | None = None
+
+
+class SenderDue(BaseModel):
+    """How many steps in total are due by ``at``."""
+
+    at: str | None = None
+    through: int | None = None
+
+
+class SenderDemand(BaseModel):
+    """What a campaign wants from one mailbox today, before other campaigns'
+    shares are taken out.
+
+    The schedules are present only when steps fall due at several times.
+    """
+
+    room: int | None = None
+    follow_ups: int | None = None
+    new_leads: int | None = None
+    follow_at: str | None = None
+    new_at: str | None = None
+    follow_schedule: Sequence[SenderDue] = []
+    new_schedule: Sequence[SenderDue] = []
 
 
 class CampaignMailboxPlan(BaseModel):
@@ -679,7 +774,7 @@ class CampaignMailboxPlan(BaseModel):
     ``health_hold``, ``cloud_status_hold``, ``send_recovery``,
     ``send_cooldown``, ``send_authority``, ``window_closed`` or ``no_worker``.
     ``graduation`` is set while warmup graduation holds the mailbox below its
-    own cap.
+    own cap; its ``days_to_full_cap`` is ``-1`` when no date is known.
     """
 
     id: str
@@ -696,6 +791,63 @@ class CampaignMailboxPlan(BaseModel):
     health: str | None = None
     min_gap_seconds: int | None = None
     graduation: dict[str, Any] | None = None
+    demand: SenderDemand | None = None
+
+
+class SenderCampaign(BaseModel):
+    """One campaign's share of a mailbox's day.
+
+    ``expected_today`` includes what was already sent.
+    ``previous_expected_today`` is the same figure under the saved settings,
+    so comparing the two shows what a previewed change would do.
+    """
+
+    campaign_id: str | None = None
+    name: str | None = None
+    priority: str | None = None
+    allocation_mode: str | None = None
+    allocation_weight: int | None = None
+    reserved_slots: int | None = None
+    sent_today: int | None = None
+    expected_today: int | None = None
+    previous_expected_today: int | None = None
+    remaining: int | None = None
+    follow_ups: int | None = None
+    reason: str | None = None
+    next_at: str | None = None
+
+
+class SenderAction(BaseModel):
+    """One estimated upcoming send: ``action`` is ``follow_up`` or ``new_lead``."""
+
+    campaign_id: str | None = None
+    name: str | None = None
+    action: str | None = None
+    at: str | None = None
+
+
+class SenderDay(BaseModel):
+    """How one mailbox's day is shared between the campaigns using it.
+
+    ``daily_cap`` is the mailbox's configured campaign cap. ``queue`` lists
+    the next estimated sends, up to ten.
+    """
+
+    account_id: str | None = None
+    email: str | None = None
+    daily_cap: int | None = None
+    sent_today: int | None = None
+    remaining: int | None = None
+    warmup_sent: int | None = None
+    reason: str | None = None
+    campaigns: Sequence[SenderCampaign] = []
+    queue: Sequence[SenderAction] = []
+
+
+class SenderCapacity(BaseModel):
+    """The day of each mailbox asked about, from :meth:`Campaigns.sender_capacity`."""
+
+    senders: Sequence[SenderDay] = []
 
 
 class CampaignOrgAllowance(BaseModel):
@@ -1009,6 +1161,12 @@ def _campaign_body(
     stop_on_reply: NotGivenOr[bool] = NOT_GIVEN,
     stop_on_meeting: NotGivenOr[bool] = NOT_GIVEN,
     stop_on_company_reply: NotGivenOr[bool] = NOT_GIVEN,
+    exclude_contacted: NotGivenOr[bool] = NOT_GIVEN,
+    max_per_company: NotGivenOr[int] = NOT_GIVEN,
+    priority: NotGivenOr[str] = NOT_GIVEN,
+    allocation_mode: NotGivenOr[str] = NOT_GIVEN,
+    allocation_weight: NotGivenOr[int] = NOT_GIVEN,
+    reserved_slots: NotGivenOr[int] = NOT_GIVEN,
     open_tracking: NotGivenOr[bool] = NOT_GIVEN,
     link_tracking: NotGivenOr[bool] = NOT_GIVEN,
     text_only: NotGivenOr[bool] = NOT_GIVEN,
@@ -1040,6 +1198,7 @@ def _campaign_body(
     ramp_ceiling: NotGivenOr[int] = NOT_GIVEN,
     warmup_graduation: NotGivenOr[bool] = NOT_GIVEN,
     esp_match_mode: NotGivenOr[str] = NOT_GIVEN,
+    esp_rules: NotGivenOr[Mapping[str, Mapping[str, Any]]] = NOT_GIVEN,
     max_new_leads_per_day: NotGivenOr[int] = NOT_GIVEN,
     prioritize_new_leads: NotGivenOr[bool] = NOT_GIVEN,
     entry_delay_minutes: NotGivenOr[int] = NOT_GIVEN,
@@ -1075,6 +1234,12 @@ def _campaign_body(
             "stop_on_reply": stop_on_reply,
             "stop_on_meeting": stop_on_meeting,
             "stop_on_company_reply": stop_on_company_reply,
+            "exclude_contacted": exclude_contacted,
+            "max_per_company": max_per_company,
+            "priority": priority,
+            "allocation_mode": allocation_mode,
+            "allocation_weight": allocation_weight,
+            "reserved_slots": reserved_slots,
             "open_tracking": open_tracking,
             "link_tracking": link_tracking,
             "text_only": text_only,
@@ -1106,6 +1271,7 @@ def _campaign_body(
             "ramp_ceiling": ramp_ceiling,
             "warmup_graduation": warmup_graduation,
             "esp_match_mode": esp_match_mode,
+            "esp_rules": esp_rules,
             "max_new_leads_per_day": max_new_leads_per_day,
             "prioritize_new_leads": prioritize_new_leads,
             "entry_delay_minutes": entry_delay_minutes,
@@ -1127,6 +1293,60 @@ def _campaign_body(
             "advanced_overrides": advanced_overrides,
         }
     )
+
+
+def _hold_body(hold: LeadHold | Mapping[str, Any]) -> dict[str, Any]:
+    """A reviewed hold as the API reads it back: only the fields it carried."""
+    if not isinstance(hold, LeadHold):
+        return dict(hold)
+    fields = {
+        "since": hold.since,
+        "until": hold.until,
+        "reason": hold.reason,
+        "source": hold.source,
+    }
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+def _bulk_hold_body(
+    *,
+    contact_ids: NotGivenOr[Sequence[str]],
+    expected_holds: NotGivenOr[Sequence[CampaignLeadHoldRead | Mapping[str, Any]]],
+    until: NotGivenOr[str | None] = NOT_GIVEN,
+    reason: NotGivenOr[str] = NOT_GIVEN,
+) -> dict[str, Any]:
+    body = drop_not_given({"until": until, "reason": reason})
+    if not isinstance(contact_ids, NotGiven):
+        body["contact_ids"] = list(contact_ids)
+    if not isinstance(expected_holds, NotGiven):
+        rows = []
+        for row in expected_holds:
+            if isinstance(row, CampaignLeadHoldRead):
+                contact_id, hold = row.contact_id, row.hold
+            else:
+                contact_id, hold = row["contact_id"], row["hold"]
+            # `hold` must be present: an explicit null means "was not held".
+            rows.append(
+                {
+                    "contact_id": contact_id,
+                    "hold": None if hold is None else _hold_body(hold),
+                }
+            )
+        body["expected_holds"] = rows
+    return body
+
+
+def _external_reply_body(
+    *,
+    source: str,
+    note: NotGivenOr[str],
+    stop_scope: NotGivenOr[str],
+    contact_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+) -> dict[str, Any]:
+    body = drop_not_given({"source": source, "note": note, "stop_scope": stop_scope})
+    if not isinstance(contact_ids, NotGiven):
+        body["contact_ids"] = list(contact_ids)
+    return body
 
 
 def _step_body(
@@ -1198,6 +1418,12 @@ class Campaigns(SyncAPIResource):
         stop_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_meeting: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_company_reply: NotGivenOr[bool] = NOT_GIVEN,
+        exclude_contacted: NotGivenOr[bool] = NOT_GIVEN,
+        max_per_company: NotGivenOr[int] = NOT_GIVEN,
+        priority: NotGivenOr[str] = NOT_GIVEN,
+        allocation_mode: NotGivenOr[str] = NOT_GIVEN,
+        allocation_weight: NotGivenOr[int] = NOT_GIVEN,
+        reserved_slots: NotGivenOr[int] = NOT_GIVEN,
         open_tracking: NotGivenOr[bool] = NOT_GIVEN,
         link_tracking: NotGivenOr[bool] = NOT_GIVEN,
         text_only: NotGivenOr[bool] = NOT_GIVEN,
@@ -1229,6 +1455,7 @@ class Campaigns(SyncAPIResource):
         ramp_ceiling: NotGivenOr[int] = NOT_GIVEN,
         warmup_graduation: NotGivenOr[bool] = NOT_GIVEN,
         esp_match_mode: NotGivenOr[str] = NOT_GIVEN,
+        esp_rules: NotGivenOr[Mapping[str, Mapping[str, Any]]] = NOT_GIVEN,
         max_new_leads_per_day: NotGivenOr[int] = NOT_GIVEN,
         prioritize_new_leads: NotGivenOr[bool] = NOT_GIVEN,
         entry_delay_minutes: NotGivenOr[int] = NOT_GIVEN,
@@ -1266,6 +1493,18 @@ class Campaigns(SyncAPIResource):
             stop_on_company_reply: Also stop a lead when someone else on its email
                 domain writes to a mailbox that emailed the lead (off by default).
                 Personal mail domains and automatic replies never count.
+            exclude_contacted: Skip contacts another campaign in the workspace
+                already reached or reserved (off by default).
+            max_per_company: Cap the distinct people reached per company across
+                the workspace's campaigns, 0 to 10000; ``0`` is no cap.
+            priority: ``high``, ``normal`` or ``low``. Breaks ties and sets the
+                automatic weight when campaigns share a mailbox.
+            allocation_mode: How shared mailboxes are split: ``smart``,
+                ``weighted`` or ``reserved``.
+            allocation_weight: 1 to 100 for weighted sharing; ``0`` derives it
+                from *priority*.
+            reserved_slots: Slots held per mailbox, 0 to 1000, when capacity
+                allows.
             open_tracking: Enable open tracking.
             link_tracking: Enable link/click tracking.
             text_only: Send plain text only.
@@ -1312,8 +1551,16 @@ class Campaigns(SyncAPIResource):
                 ``True``; ``False`` leaves the mailbox caps, ``daily_limit`` and
                 the ramp in charge.
             esp_match_mode: ESP matching: ``off``, ``prefer`` or ``strict``.
+            esp_rules: Rules per recipient provider, over *esp_match_mode*, as
+                ``{provider: {"action", "senders", "mailboxes",
+                "daily_limit"}}``. A provider is ``google``, ``microsoft``,
+                ``other`` or one mail host such as ``yahoo``. ``action`` is
+                ``default``, ``any``, ``prefer``, ``only``, ``never`` or
+                ``skip``. The object replaces every stored rule; ``{}``
+                removes them.
             max_new_leads_per_day: New-lead throttle; ``0`` is unlimited.
-            prioritize_new_leads: Send to new leads before continuing older ones.
+            prioritize_new_leads: Accepted for compatibility; due follow-ups
+                take precedence.
             entry_delay_minutes: Hold a contact's first email back this many
                 minutes after they enter the campaign; ``0`` sends at once.
             continuous: Keep the campaign active when it runs out of leads: it waits,
@@ -1334,8 +1581,11 @@ class Campaigns(SyncAPIResource):
             guardrail_min_sample: The smallest sample a guardrail rule will act on.
             guardrail_window_days: The rolling window the rates are measured over.
             steps: Initial sequence steps, in order; they can also be added later with
-                :meth:`create_step`.
-            variants: A/B variants for the first step.
+                :meth:`create_step`. A step may carry its own ``variants``
+                (``name``, ``weight``, ``subject``, ``body_html``,
+                ``body_plain``, ``is_control``) to split that email.
+            variants: Legacy campaign-wide A/B variants. Use a step's own
+                ``variants`` to split one email.
             senders: The explicit sender pool, for ``sender_strategy="explicit"``.
             advanced_overrides: Per-campaign overrides of the organization's outreach
                 settings.
@@ -1351,6 +1601,12 @@ class Campaigns(SyncAPIResource):
                 stop_on_reply=stop_on_reply,
                 stop_on_meeting=stop_on_meeting,
                 stop_on_company_reply=stop_on_company_reply,
+                exclude_contacted=exclude_contacted,
+                max_per_company=max_per_company,
+                priority=priority,
+                allocation_mode=allocation_mode,
+                allocation_weight=allocation_weight,
+                reserved_slots=reserved_slots,
                 open_tracking=open_tracking,
                 link_tracking=link_tracking,
                 text_only=text_only,
@@ -1382,6 +1638,7 @@ class Campaigns(SyncAPIResource):
                 ramp_ceiling=ramp_ceiling,
                 warmup_graduation=warmup_graduation,
                 esp_match_mode=esp_match_mode,
+                esp_rules=esp_rules,
                 max_new_leads_per_day=max_new_leads_per_day,
                 prioritize_new_leads=prioritize_new_leads,
                 entry_delay_minutes=entry_delay_minutes,
@@ -1458,6 +1715,10 @@ class Campaigns(SyncAPIResource):
         ramp_start: NotGivenOr[int] = NOT_GIVEN,
         ramp_increment: NotGivenOr[int] = NOT_GIVEN,
         ramp_ceiling: NotGivenOr[int] = NOT_GIVEN,
+        priority: NotGivenOr[str] = NOT_GIVEN,
+        allocation_mode: NotGivenOr[str] = NOT_GIVEN,
+        allocation_weight: NotGivenOr[int] = NOT_GIVEN,
+        reserved_slots: NotGivenOr[int] = NOT_GIVEN,
         campaign_id: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignEstimate:
@@ -1487,6 +1748,10 @@ class Campaigns(SyncAPIResource):
             ramp_increment: The ramp's daily increase, as on create.
             ramp_ceiling: The ramp's ceiling, as on create. Unsent ramp fields
                 come from the saved campaign, else a new campaign's defaults.
+            priority: Priority on shared mailboxes, as on create.
+            allocation_mode: How shared mailboxes are split, as on create.
+            allocation_weight: The weight for weighted sharing, as on create.
+            reserved_slots: Slots held per mailbox, as on create.
             campaign_id: Project a saved campaign, filling anything not sent
                 from it.
         """
@@ -1509,6 +1774,10 @@ class Campaigns(SyncAPIResource):
                     "ramp_start": ramp_start,
                     "ramp_increment": ramp_increment,
                     "ramp_ceiling": ramp_ceiling,
+                    "priority": priority,
+                    "allocation_mode": allocation_mode,
+                    "allocation_weight": allocation_weight,
+                    "reserved_slots": reserved_slots,
                     "campaign_id": campaign_id,
                 }
             ),
@@ -1526,6 +1795,7 @@ class Campaigns(SyncAPIResource):
         campaign_id: NotGivenOr[str] = NOT_GIVEN,
         account_id: NotGivenOr[str] = NOT_GIVEN,
         step_id: NotGivenOr[str] = NOT_GIVEN,
+        saved_copy: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignTemplatePreview:
         """Render subject/body exactly as the send path would. No side effects.
@@ -1546,6 +1816,10 @@ class Campaigns(SyncAPIResource):
             step_id: The step being previewed, so the attachment list is the
                 one that step actually sends. Omitted lists the campaign-wide
                 files only.
+            saved_copy: Render the saved step as *contact_id* will receive it,
+                with their own edit or A/B arm, instead of the templates
+                passed here. Needs *campaign_id*, *step_id* and *contact_id*,
+                and no *contact* overrides.
         """
         return self._post(
             "/campaign-template-preview",
@@ -1560,6 +1834,7 @@ class Campaigns(SyncAPIResource):
                     "campaign_id": campaign_id,
                     "account_id": account_id,
                     "step_id": step_id,
+                    "saved_copy": saved_copy,
                 }
             ),
             options=options,
@@ -1581,6 +1856,12 @@ class Campaigns(SyncAPIResource):
         stop_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_meeting: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_company_reply: NotGivenOr[bool] = NOT_GIVEN,
+        exclude_contacted: NotGivenOr[bool] = NOT_GIVEN,
+        max_per_company: NotGivenOr[int] = NOT_GIVEN,
+        priority: NotGivenOr[str] = NOT_GIVEN,
+        allocation_mode: NotGivenOr[str] = NOT_GIVEN,
+        allocation_weight: NotGivenOr[int] = NOT_GIVEN,
+        reserved_slots: NotGivenOr[int] = NOT_GIVEN,
         open_tracking: NotGivenOr[bool] = NOT_GIVEN,
         link_tracking: NotGivenOr[bool] = NOT_GIVEN,
         text_only: NotGivenOr[bool] = NOT_GIVEN,
@@ -1612,6 +1893,7 @@ class Campaigns(SyncAPIResource):
         ramp_ceiling: NotGivenOr[int] = NOT_GIVEN,
         warmup_graduation: NotGivenOr[bool] = NOT_GIVEN,
         esp_match_mode: NotGivenOr[str] = NOT_GIVEN,
+        esp_rules: NotGivenOr[Mapping[str, Mapping[str, Any]]] = NOT_GIVEN,
         max_new_leads_per_day: NotGivenOr[int] = NOT_GIVEN,
         prioritize_new_leads: NotGivenOr[bool] = NOT_GIVEN,
         entry_delay_minutes: NotGivenOr[int] = NOT_GIVEN,
@@ -1637,7 +1919,9 @@ class Campaigns(SyncAPIResource):
         Args:
             campaign_id: The campaign id.
             name: A new name for the campaign.
-            status: The campaign status to move to.
+            status: The campaign status to move to. Changing it to anything but
+                ``paused`` or ``draft`` also needs the ``SEND_CAMPAIGNS``
+                permission; prefer :meth:`start` and :meth:`stop`.
             description: An optional longer description.
             stop_on_reply: Stop sequencing a contact once they reply.
             stop_on_meeting: Stop sequencing a contact once they book a meeting
@@ -1645,6 +1929,18 @@ class Campaigns(SyncAPIResource):
             stop_on_company_reply: Also stop a lead when someone else on its email
                 domain writes to a mailbox that emailed the lead (off by default).
                 Personal mail domains and automatic replies never count.
+            exclude_contacted: Skip contacts another campaign in the workspace
+                already reached or reserved (off by default).
+            max_per_company: Cap the distinct people reached per company across
+                the workspace's campaigns, 0 to 10000; ``0`` is no cap.
+            priority: ``high``, ``normal`` or ``low``. Breaks ties and sets the
+                automatic weight when campaigns share a mailbox.
+            allocation_mode: How shared mailboxes are split: ``smart``,
+                ``weighted`` or ``reserved``.
+            allocation_weight: 1 to 100 for weighted sharing; ``0`` derives it
+                from *priority*.
+            reserved_slots: Slots held per mailbox, 0 to 1000, when capacity
+                allows.
             open_tracking: Enable open tracking.
             link_tracking: Enable link/click tracking.
             text_only: Send plain text only.
@@ -1691,8 +1987,16 @@ class Campaigns(SyncAPIResource):
                 ``True``; ``False`` leaves the mailbox caps, ``daily_limit`` and
                 the ramp in charge.
             esp_match_mode: ESP matching: ``off``, ``prefer`` or ``strict``.
+            esp_rules: Rules per recipient provider, over *esp_match_mode*, as
+                ``{provider: {"action", "senders", "mailboxes",
+                "daily_limit"}}``. A provider is ``google``, ``microsoft``,
+                ``other`` or one mail host such as ``yahoo``. ``action`` is
+                ``default``, ``any``, ``prefer``, ``only``, ``never`` or
+                ``skip``. The object replaces every stored rule; ``{}``
+                removes them.
             max_new_leads_per_day: New-lead throttle; ``0`` is unlimited.
-            prioritize_new_leads: Send to new leads before continuing older ones.
+            prioritize_new_leads: Accepted for compatibility; due follow-ups
+                take precedence.
             entry_delay_minutes: Hold a contact's first email back this many
                 minutes after they enter the campaign; ``0`` sends at once.
             continuous: Keep the campaign active when it runs out of leads: it waits,
@@ -1723,6 +2027,12 @@ class Campaigns(SyncAPIResource):
                 stop_on_reply=stop_on_reply,
                 stop_on_meeting=stop_on_meeting,
                 stop_on_company_reply=stop_on_company_reply,
+                exclude_contacted=exclude_contacted,
+                max_per_company=max_per_company,
+                priority=priority,
+                allocation_mode=allocation_mode,
+                allocation_weight=allocation_weight,
+                reserved_slots=reserved_slots,
                 open_tracking=open_tracking,
                 link_tracking=link_tracking,
                 text_only=text_only,
@@ -1754,6 +2064,7 @@ class Campaigns(SyncAPIResource):
                 ramp_ceiling=ramp_ceiling,
                 warmup_graduation=warmup_graduation,
                 esp_match_mode=esp_match_mode,
+                esp_rules=esp_rules,
                 max_new_leads_per_day=max_new_leads_per_day,
                 prioritize_new_leads=prioritize_new_leads,
                 entry_delay_minutes=entry_delay_minutes,
@@ -2314,7 +2625,8 @@ class Campaigns(SyncAPIResource):
         self,
         campaign_id: str,
         *,
-        segment_ids: Sequence[str],
+        segment_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        initial_segment_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignSegments:
         """Replace a campaign's linked segments.
@@ -2327,11 +2639,17 @@ class Campaigns(SyncAPIResource):
         Args:
             campaign_id: The campaign id.
             segment_ids: The segments to link, at most 20.
+            initial_segment_ids: Sent instead of *segment_ids*. Links these
+                only while the campaign is still a draft with no linked
+                segments, and otherwise answers ``409``
+                ``campaign_segments_not_initial`` and changes nothing.
         """
         return self._put(
             f"/campaigns/{campaign_id}/segments",
             cast_to=CampaignSegments,
-            body={"segment_ids": list(segment_ids)},
+            body=drop_not_given(
+                {"segment_ids": segment_ids, "initial_segment_ids": initial_segment_ids}
+            ),
             options=options,
         )
 
@@ -2412,6 +2730,8 @@ class Campaigns(SyncAPIResource):
         account_id: str,
         recipient: str,
         step_id: NotGivenOr[str] = NOT_GIVEN,
+        contact_id: NotGivenOr[str] = NOT_GIVEN,
+        expected_attachment_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignTestEmail:
         """Send one real preview email for a campaign step.
@@ -2421,6 +2741,12 @@ class Campaigns(SyncAPIResource):
             account_id: The mailbox to send from.
             recipient: Where to send the preview.
             step_id: Which step to render; defaults to the first.
+            contact_id: Render for this contact instead of a sample. Needs the
+                ``READ_CONTACTS`` permission as well.
+            expected_attachment_ids: The attachments you reviewed for the step
+                (``[]`` for none). The test is refused with ``409``
+                ``test_attachments_changed`` unless the step sends exactly
+                these. An older server ignores it.
         """
         return self._post(
             f"/campaigns/{campaign_id}/test-email",
@@ -2430,6 +2756,8 @@ class Campaigns(SyncAPIResource):
                     "account_id": account_id,
                     "recipient": recipient,
                     "step_id": step_id,
+                    "contact_id": contact_id,
+                    "expected_attachment_ids": expected_attachment_ids,
                 }
             ),
             options=options,
@@ -2448,7 +2776,10 @@ class Campaigns(SyncAPIResource):
     def stop(
         self, campaign_id: str, *, options: RequestOptions | None = None
     ) -> CampaignRunState:
-        """Stop sending."""
+        """Stop sending.
+
+        Requires the ``SEND_CAMPAIGNS`` or the ``WRITE_CAMPAIGNS`` permission.
+        """
         return self._post(
             f"/campaigns/{campaign_id}/stop",
             cast_to=CampaignRunState,
@@ -2495,7 +2826,8 @@ class Campaigns(SyncAPIResource):
         """Stop up to 100 campaigns, with a result per campaign.
 
         Stopping sets a state, so a retry converges. Requires the
-        ``SEND_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+        ``BULK_CAMPAIGNS`` permission with ``SEND_CAMPAIGNS`` or
+        ``WRITE_CAMPAIGNS``.
         """
         return self._post(
             "/campaigns/bulk/stop",
@@ -2609,15 +2941,24 @@ class Campaigns(SyncAPIResource):
         campaign_id: str,
         contact_id: str,
         *,
+        effective: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignLeadHold:
         """Read whether one lead's flow is currently held.
 
         Requires the ``read_campaigns`` scope.
+
+        Args:
+            campaign_id: The campaign.
+            contact_id: The lead.
+            effective: ``True`` answers the hold routing enforces: a send
+                waiting for its outcome first (``send_recovery``), then
+                review, then the ordinary hold.
         """
         return self._get(
             f"/campaigns/{campaign_id}/leads/{contact_id}/hold",
             cast_to=CampaignLeadHold,
+            query={"effective": effective},
             options=options,
         )
 
@@ -2628,6 +2969,7 @@ class Campaigns(SyncAPIResource):
         *,
         until: NotGivenOr[str] = NOT_GIVEN,
         reason: NotGivenOr[str] = NOT_GIVEN,
+        only_if_unheld: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignLeadHold:
         """Park one contact's flow inside one campaign.
@@ -2643,8 +2985,13 @@ class Campaigns(SyncAPIResource):
             until: RFC 3339 time the hold lifts. Omit it to hold with no end,
                 which only :meth:`resume_lead` lifts.
             reason: A note on why the lead is held.
+            only_if_unheld: Refuse with ``409`` ``lead_already_held`` instead of
+                replacing a hold the lead already has. An older server ignores
+                it and replaces the hold.
         """
-        body = drop_not_given({"until": until, "reason": reason})
+        body = drop_not_given(
+            {"until": until, "reason": reason, "only_if_unheld": only_if_unheld}
+        )
         return self._post(
             f"/campaigns/{campaign_id}/leads/{contact_id}/pause",
             cast_to=CampaignLeadHold,
@@ -2657,16 +3004,32 @@ class Campaigns(SyncAPIResource):
         campaign_id: str,
         contact_id: str,
         *,
+        expected_hold: NotGivenOr[LeadHold | Mapping[str, Any]] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignLeadHold:
         """Lift a lead's hold now.
 
         Resuming a lead that is not held succeeds. Requires the
         ``write_campaigns`` scope.
+
+        Args:
+            campaign_id: The campaign.
+            contact_id: The lead.
+            expected_hold: The hold you reviewed, as :meth:`lead_hold` answered
+                it. Only that exact hold is lifted; a different one answers
+                ``409`` ``lead_hold_changed``, and a lead waiting for review
+                or for a send to be confirmed ``lead_hold_not_resumable``. An
+                older server ignores it and lifts any ordinary hold.
         """
+        body = (
+            None
+            if isinstance(expected_hold, NotGiven)
+            else {"expected_hold": _hold_body(expected_hold)}
+        )
         return self._post(
             f"/campaigns/{campaign_id}/leads/{contact_id}/resume",
             cast_to=CampaignLeadHold,
+            body=body,
             options=options,
         )
 
@@ -2674,7 +3037,10 @@ class Campaigns(SyncAPIResource):
         self,
         campaign_id: str,
         *,
-        contact_ids: Sequence[str],
+        contact_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        expected_holds: NotGivenOr[
+            Sequence[CampaignLeadHoldRead | Mapping[str, Any]]
+        ] = NOT_GIVEN,
         until: NotGivenOr[str | None] = NOT_GIVEN,
         reason: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
@@ -2688,15 +3054,27 @@ class Campaigns(SyncAPIResource):
 
         Args:
             campaign_id: The campaign.
-            contact_ids: The leads, 1 to 500.
+            contact_ids: The leads, 1 to 500. Leave it out when sending
+                *expected_holds*, which names the leads itself.
+            expected_holds: The holds you reviewed: the ``results`` of
+                :meth:`bulk_lead_holds`, or ``{"contact_id", "hold"}`` rows
+                with ``None`` for a lead that had none. Each lead is written
+                only while its hold is still that one; otherwise its row
+                answers ``lead_already_held``, ``lead_hold_changed`` or
+                ``lead_hold_not_resumable``. Send it without *contact_ids*, so
+                a server that predates it refuses the call instead of writing
+                unguarded.
             until: RFC 3339 time the holds lift, or ``None`` for no end.
             reason: A note shown next to each hold.
         """
         return self._post(
             f"/campaigns/{campaign_id}/leads/bulk/pause",
             cast_to=BulkMailboxResponse,
-            body=drop_not_given(
-                {"contact_ids": list(contact_ids), "until": until, "reason": reason}
+            body=_bulk_hold_body(
+                contact_ids=contact_ids,
+                expected_holds=expected_holds,
+                until=until,
+                reason=reason,
             ),
             options=options,
         )
@@ -2705,17 +3083,153 @@ class Campaigns(SyncAPIResource):
         self,
         campaign_id: str,
         *,
-        contact_ids: Sequence[str],
+        contact_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        expected_holds: NotGivenOr[
+            Sequence[CampaignLeadHoldRead | Mapping[str, Any]]
+        ] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> BulkMailboxResponse:
         """Lift the hold on up to 500 leads of one campaign.
 
         Requires the ``WRITE_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+
+        Args:
+            campaign_id: The campaign.
+            contact_ids: The leads, 1 to 500. Leave it out when sending
+                *expected_holds*, which names the leads itself.
+            expected_holds: The holds you reviewed: the ``results`` of
+                :meth:`bulk_lead_holds`, or ``{"contact_id", "hold"}`` rows
+                with ``None`` for a lead that had none. Each lead is written
+                only while its hold is still that one; otherwise its row
+                answers ``lead_already_held``, ``lead_hold_changed`` or
+                ``lead_hold_not_resumable``. Send it without *contact_ids*, so
+                a server that predates it refuses the call instead of writing
+                unguarded.
         """
         return self._post(
             f"/campaigns/{campaign_id}/leads/bulk/resume",
             cast_to=BulkMailboxResponse,
+            body=_bulk_hold_body(
+                contact_ids=contact_ids, expected_holds=expected_holds
+            ),
+            options=options,
+        )
+
+    def bulk_lead_holds(
+        self,
+        campaign_id: str,
+        *,
+        contact_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> CampaignLeadHolds:
+        """Read the effective hold of up to 500 leads at once. Writes nothing.
+
+        Pass the ``results`` to :meth:`bulk_pause_leads` or
+        :meth:`bulk_resume_leads` as *expected_holds* to change only leads
+        whose hold is still the one you read. Requires the
+        ``READ_CAMPAIGNS`` permission.
+
+        Args:
+            campaign_id: The campaign.
+            contact_ids: The contacts, 1 to 500. Repeats are read once.
+        """
+        return self._post(
+            f"/campaigns/{campaign_id}/leads/bulk/holds",
+            cast_to=CampaignLeadHolds,
             body={"contact_ids": list(contact_ids)},
+            options=options,
+        )
+
+    def record_external_reply(
+        self,
+        campaign_id: str,
+        contact_id: str,
+        *,
+        source: str,
+        note: NotGivenOr[str] = NOT_GIVEN,
+        stop_scope: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> ExternalRepliesChanged:
+        """Record that a lead replied somewhere Warmbly cannot see.
+
+        A lead has at most one current external reply per campaign, so
+        repeating the call changes nothing (``changed`` is ``0``). Requires
+        the ``WRITE_CAMPAIGNS`` permission.
+
+        Args:
+            campaign_id: The campaign that gets the credit.
+            contact_id: The lead.
+            source: Where they replied: ``email``, ``phone``, ``sms``,
+                ``linkedin``, ``whatsapp``, ``in_person`` or ``other``.
+            note: A note for the contact's timeline, up to 500 characters.
+            stop_scope: ``campaign`` (the default) pauses the lead here,
+                ``all_active`` also in every other active campaign, and
+                ``none`` leaves sending alone.
+        """
+        return self._post(
+            f"/campaigns/{campaign_id}/leads/{contact_id}/external-reply",
+            cast_to=ExternalRepliesChanged,
+            body=_external_reply_body(source=source, note=note, stop_scope=stop_scope),
+            options=options,
+        )
+
+    def bulk_record_external_replies(
+        self,
+        campaign_id: str,
+        *,
+        contact_ids: Sequence[str],
+        source: str,
+        note: NotGivenOr[str] = NOT_GIVEN,
+        stop_scope: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> ExternalRepliesChanged:
+        """Record an external reply for up to 500 leads of one campaign.
+
+        Leads already marked are skipped, and one contact that is not a lead
+        of the campaign fails the whole request. Requires the
+        ``WRITE_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+
+        Args:
+            campaign_id: The campaign that gets the credit.
+            contact_ids: The leads, 1 to 500.
+            source: As on :meth:`record_external_reply`.
+            note: As on :meth:`record_external_reply`.
+            stop_scope: As on :meth:`record_external_reply`.
+        """
+        return self._post(
+            f"/campaigns/{campaign_id}/leads/bulk/external-reply",
+            cast_to=ExternalRepliesChanged,
+            body=_external_reply_body(
+                source=source,
+                note=note,
+                stop_scope=stop_scope,
+                contact_ids=contact_ids,
+            ),
+            options=options,
+        )
+
+    def undo_external_reply(
+        self,
+        campaign_id: str,
+        contact_id: str,
+        reply_id: str,
+        *,
+        options: RequestOptions | None = None,
+    ) -> ExternalRepliesChanged:
+        """Undo a recorded external reply and lift only the pauses it made.
+
+        Repeating it changes nothing. Requires the ``WRITE_CAMPAIGNS``
+        permission.
+
+        Args:
+            campaign_id: The campaign.
+            contact_id: The lead.
+            reply_id: The reply's id: ``external_reply.id`` on a row of
+                ``client.contacts.list_campaigns(contact_id)``.
+        """
+        return self._delete(
+            f"/campaigns/{campaign_id}/leads/{contact_id}/external-reply/{reply_id}",
+            cast_to=ExternalRepliesChanged,
             options=options,
         )
 
@@ -2782,6 +3296,47 @@ class Campaigns(SyncAPIResource):
         return self._delete(
             f"/campaigns/{campaign_id}/placement-monitor",
             cast_to=PlacementMonitorDeleted,
+            options=options,
+        )
+
+    def sender_capacity(
+        self,
+        *,
+        account_id: NotGivenOr[str] = NOT_GIVEN,
+        campaign_id: NotGivenOr[str] = NOT_GIVEN,
+        priority: NotGivenOr[str] = NOT_GIVEN,
+        allocation_mode: NotGivenOr[str] = NOT_GIVEN,
+        allocation_weight: NotGivenOr[int] = NOT_GIVEN,
+        reserved_slots: NotGivenOr[int] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> SenderCapacity:
+        """See how mailboxes' daily capacity is shared between campaigns.
+
+        Pass *account_id* for one mailbox, *campaign_id* for a campaign's
+        pool, or both for one mailbox of that pool. With *campaign_id* the
+        campaign is assumed to be active, and the sharing settings preview a
+        change without saving it; save it with :meth:`update`. Requires the
+        ``READ_CAMPAIGNS`` permission.
+
+        Args:
+            account_id: The mailbox.
+            campaign_id: The campaign.
+            priority: Preview this priority, as on :meth:`create`.
+            allocation_mode: Preview this mode, as on :meth:`create`.
+            allocation_weight: Preview this weight, as on :meth:`create`.
+            reserved_slots: Preview this reservation, as on :meth:`create`.
+        """
+        return self._get(
+            "/campaigns/sender-capacity",
+            cast_to=SenderCapacity,
+            query={
+                "account_id": account_id,
+                "campaign_id": campaign_id,
+                "priority": priority,
+                "allocation_mode": allocation_mode,
+                "allocation_weight": allocation_weight,
+                "reserved_slots": reserved_slots,
+            },
             options=options,
         )
 
@@ -3109,6 +3664,12 @@ class AsyncCampaigns(AsyncAPIResource):
         stop_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_meeting: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_company_reply: NotGivenOr[bool] = NOT_GIVEN,
+        exclude_contacted: NotGivenOr[bool] = NOT_GIVEN,
+        max_per_company: NotGivenOr[int] = NOT_GIVEN,
+        priority: NotGivenOr[str] = NOT_GIVEN,
+        allocation_mode: NotGivenOr[str] = NOT_GIVEN,
+        allocation_weight: NotGivenOr[int] = NOT_GIVEN,
+        reserved_slots: NotGivenOr[int] = NOT_GIVEN,
         open_tracking: NotGivenOr[bool] = NOT_GIVEN,
         link_tracking: NotGivenOr[bool] = NOT_GIVEN,
         text_only: NotGivenOr[bool] = NOT_GIVEN,
@@ -3140,6 +3701,7 @@ class AsyncCampaigns(AsyncAPIResource):
         ramp_ceiling: NotGivenOr[int] = NOT_GIVEN,
         warmup_graduation: NotGivenOr[bool] = NOT_GIVEN,
         esp_match_mode: NotGivenOr[str] = NOT_GIVEN,
+        esp_rules: NotGivenOr[Mapping[str, Mapping[str, Any]]] = NOT_GIVEN,
         max_new_leads_per_day: NotGivenOr[int] = NOT_GIVEN,
         prioritize_new_leads: NotGivenOr[bool] = NOT_GIVEN,
         entry_delay_minutes: NotGivenOr[int] = NOT_GIVEN,
@@ -3177,6 +3739,18 @@ class AsyncCampaigns(AsyncAPIResource):
             stop_on_company_reply: Also stop a lead when someone else on its email
                 domain writes to a mailbox that emailed the lead (off by default).
                 Personal mail domains and automatic replies never count.
+            exclude_contacted: Skip contacts another campaign in the workspace
+                already reached or reserved (off by default).
+            max_per_company: Cap the distinct people reached per company across
+                the workspace's campaigns, 0 to 10000; ``0`` is no cap.
+            priority: ``high``, ``normal`` or ``low``. Breaks ties and sets the
+                automatic weight when campaigns share a mailbox.
+            allocation_mode: How shared mailboxes are split: ``smart``,
+                ``weighted`` or ``reserved``.
+            allocation_weight: 1 to 100 for weighted sharing; ``0`` derives it
+                from *priority*.
+            reserved_slots: Slots held per mailbox, 0 to 1000, when capacity
+                allows.
             open_tracking: Enable open tracking.
             link_tracking: Enable link/click tracking.
             text_only: Send plain text only.
@@ -3223,8 +3797,16 @@ class AsyncCampaigns(AsyncAPIResource):
                 ``True``; ``False`` leaves the mailbox caps, ``daily_limit`` and
                 the ramp in charge.
             esp_match_mode: ESP matching: ``off``, ``prefer`` or ``strict``.
+            esp_rules: Rules per recipient provider, over *esp_match_mode*, as
+                ``{provider: {"action", "senders", "mailboxes",
+                "daily_limit"}}``. A provider is ``google``, ``microsoft``,
+                ``other`` or one mail host such as ``yahoo``. ``action`` is
+                ``default``, ``any``, ``prefer``, ``only``, ``never`` or
+                ``skip``. The object replaces every stored rule; ``{}``
+                removes them.
             max_new_leads_per_day: New-lead throttle; ``0`` is unlimited.
-            prioritize_new_leads: Send to new leads before continuing older ones.
+            prioritize_new_leads: Accepted for compatibility; due follow-ups
+                take precedence.
             entry_delay_minutes: Hold a contact's first email back this many
                 minutes after they enter the campaign; ``0`` sends at once.
             continuous: Keep the campaign active when it runs out of leads: it waits,
@@ -3245,8 +3827,11 @@ class AsyncCampaigns(AsyncAPIResource):
             guardrail_min_sample: The smallest sample a guardrail rule will act on.
             guardrail_window_days: The rolling window the rates are measured over.
             steps: Initial sequence steps, in order; they can also be added later with
-                :meth:`create_step`.
-            variants: A/B variants for the first step.
+                :meth:`create_step`. A step may carry its own ``variants``
+                (``name``, ``weight``, ``subject``, ``body_html``,
+                ``body_plain``, ``is_control``) to split that email.
+            variants: Legacy campaign-wide A/B variants. Use a step's own
+                ``variants`` to split one email.
             senders: The explicit sender pool, for ``sender_strategy="explicit"``.
             advanced_overrides: Per-campaign overrides of the organization's outreach
                 settings.
@@ -3262,6 +3847,12 @@ class AsyncCampaigns(AsyncAPIResource):
                 stop_on_reply=stop_on_reply,
                 stop_on_meeting=stop_on_meeting,
                 stop_on_company_reply=stop_on_company_reply,
+                exclude_contacted=exclude_contacted,
+                max_per_company=max_per_company,
+                priority=priority,
+                allocation_mode=allocation_mode,
+                allocation_weight=allocation_weight,
+                reserved_slots=reserved_slots,
                 open_tracking=open_tracking,
                 link_tracking=link_tracking,
                 text_only=text_only,
@@ -3293,6 +3884,7 @@ class AsyncCampaigns(AsyncAPIResource):
                 ramp_ceiling=ramp_ceiling,
                 warmup_graduation=warmup_graduation,
                 esp_match_mode=esp_match_mode,
+                esp_rules=esp_rules,
                 max_new_leads_per_day=max_new_leads_per_day,
                 prioritize_new_leads=prioritize_new_leads,
                 entry_delay_minutes=entry_delay_minutes,
@@ -3371,6 +3963,10 @@ class AsyncCampaigns(AsyncAPIResource):
         ramp_start: NotGivenOr[int] = NOT_GIVEN,
         ramp_increment: NotGivenOr[int] = NOT_GIVEN,
         ramp_ceiling: NotGivenOr[int] = NOT_GIVEN,
+        priority: NotGivenOr[str] = NOT_GIVEN,
+        allocation_mode: NotGivenOr[str] = NOT_GIVEN,
+        allocation_weight: NotGivenOr[int] = NOT_GIVEN,
+        reserved_slots: NotGivenOr[int] = NOT_GIVEN,
         campaign_id: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignEstimate:
@@ -3400,6 +3996,10 @@ class AsyncCampaigns(AsyncAPIResource):
             ramp_increment: The ramp's daily increase, as on create.
             ramp_ceiling: The ramp's ceiling, as on create. Unsent ramp fields
                 come from the saved campaign, else a new campaign's defaults.
+            priority: Priority on shared mailboxes, as on create.
+            allocation_mode: How shared mailboxes are split, as on create.
+            allocation_weight: The weight for weighted sharing, as on create.
+            reserved_slots: Slots held per mailbox, as on create.
             campaign_id: Project a saved campaign, filling anything not sent
                 from it.
         """
@@ -3422,6 +4022,10 @@ class AsyncCampaigns(AsyncAPIResource):
                     "ramp_start": ramp_start,
                     "ramp_increment": ramp_increment,
                     "ramp_ceiling": ramp_ceiling,
+                    "priority": priority,
+                    "allocation_mode": allocation_mode,
+                    "allocation_weight": allocation_weight,
+                    "reserved_slots": reserved_slots,
                     "campaign_id": campaign_id,
                 }
             ),
@@ -3439,6 +4043,7 @@ class AsyncCampaigns(AsyncAPIResource):
         campaign_id: NotGivenOr[str] = NOT_GIVEN,
         account_id: NotGivenOr[str] = NOT_GIVEN,
         step_id: NotGivenOr[str] = NOT_GIVEN,
+        saved_copy: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignTemplatePreview:
         """Render subject/body exactly as the send path would. No side effects.
@@ -3459,6 +4064,10 @@ class AsyncCampaigns(AsyncAPIResource):
             step_id: The step being previewed, so the attachment list is the
                 one that step actually sends. Omitted lists the campaign-wide
                 files only.
+            saved_copy: Render the saved step as *contact_id* will receive it,
+                with their own edit or A/B arm, instead of the templates
+                passed here. Needs *campaign_id*, *step_id* and *contact_id*,
+                and no *contact* overrides.
         """
         return await self._post(
             "/campaign-template-preview",
@@ -3473,6 +4082,7 @@ class AsyncCampaigns(AsyncAPIResource):
                     "campaign_id": campaign_id,
                     "account_id": account_id,
                     "step_id": step_id,
+                    "saved_copy": saved_copy,
                 }
             ),
             options=options,
@@ -3496,6 +4106,12 @@ class AsyncCampaigns(AsyncAPIResource):
         stop_on_reply: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_meeting: NotGivenOr[bool] = NOT_GIVEN,
         stop_on_company_reply: NotGivenOr[bool] = NOT_GIVEN,
+        exclude_contacted: NotGivenOr[bool] = NOT_GIVEN,
+        max_per_company: NotGivenOr[int] = NOT_GIVEN,
+        priority: NotGivenOr[str] = NOT_GIVEN,
+        allocation_mode: NotGivenOr[str] = NOT_GIVEN,
+        allocation_weight: NotGivenOr[int] = NOT_GIVEN,
+        reserved_slots: NotGivenOr[int] = NOT_GIVEN,
         open_tracking: NotGivenOr[bool] = NOT_GIVEN,
         link_tracking: NotGivenOr[bool] = NOT_GIVEN,
         text_only: NotGivenOr[bool] = NOT_GIVEN,
@@ -3527,6 +4143,7 @@ class AsyncCampaigns(AsyncAPIResource):
         ramp_ceiling: NotGivenOr[int] = NOT_GIVEN,
         warmup_graduation: NotGivenOr[bool] = NOT_GIVEN,
         esp_match_mode: NotGivenOr[str] = NOT_GIVEN,
+        esp_rules: NotGivenOr[Mapping[str, Mapping[str, Any]]] = NOT_GIVEN,
         max_new_leads_per_day: NotGivenOr[int] = NOT_GIVEN,
         prioritize_new_leads: NotGivenOr[bool] = NOT_GIVEN,
         entry_delay_minutes: NotGivenOr[int] = NOT_GIVEN,
@@ -3552,7 +4169,9 @@ class AsyncCampaigns(AsyncAPIResource):
         Args:
             campaign_id: The campaign id.
             name: A new name for the campaign.
-            status: The campaign status to move to.
+            status: The campaign status to move to. Changing it to anything but
+                ``paused`` or ``draft`` also needs the ``SEND_CAMPAIGNS``
+                permission; prefer :meth:`start` and :meth:`stop`.
             description: An optional longer description.
             stop_on_reply: Stop sequencing a contact once they reply.
             stop_on_meeting: Stop sequencing a contact once they book a meeting
@@ -3560,6 +4179,18 @@ class AsyncCampaigns(AsyncAPIResource):
             stop_on_company_reply: Also stop a lead when someone else on its email
                 domain writes to a mailbox that emailed the lead (off by default).
                 Personal mail domains and automatic replies never count.
+            exclude_contacted: Skip contacts another campaign in the workspace
+                already reached or reserved (off by default).
+            max_per_company: Cap the distinct people reached per company across
+                the workspace's campaigns, 0 to 10000; ``0`` is no cap.
+            priority: ``high``, ``normal`` or ``low``. Breaks ties and sets the
+                automatic weight when campaigns share a mailbox.
+            allocation_mode: How shared mailboxes are split: ``smart``,
+                ``weighted`` or ``reserved``.
+            allocation_weight: 1 to 100 for weighted sharing; ``0`` derives it
+                from *priority*.
+            reserved_slots: Slots held per mailbox, 0 to 1000, when capacity
+                allows.
             open_tracking: Enable open tracking.
             link_tracking: Enable link/click tracking.
             text_only: Send plain text only.
@@ -3606,8 +4237,16 @@ class AsyncCampaigns(AsyncAPIResource):
                 ``True``; ``False`` leaves the mailbox caps, ``daily_limit`` and
                 the ramp in charge.
             esp_match_mode: ESP matching: ``off``, ``prefer`` or ``strict``.
+            esp_rules: Rules per recipient provider, over *esp_match_mode*, as
+                ``{provider: {"action", "senders", "mailboxes",
+                "daily_limit"}}``. A provider is ``google``, ``microsoft``,
+                ``other`` or one mail host such as ``yahoo``. ``action`` is
+                ``default``, ``any``, ``prefer``, ``only``, ``never`` or
+                ``skip``. The object replaces every stored rule; ``{}``
+                removes them.
             max_new_leads_per_day: New-lead throttle; ``0`` is unlimited.
-            prioritize_new_leads: Send to new leads before continuing older ones.
+            prioritize_new_leads: Accepted for compatibility; due follow-ups
+                take precedence.
             entry_delay_minutes: Hold a contact's first email back this many
                 minutes after they enter the campaign; ``0`` sends at once.
             continuous: Keep the campaign active when it runs out of leads: it waits,
@@ -3638,6 +4277,12 @@ class AsyncCampaigns(AsyncAPIResource):
                 stop_on_reply=stop_on_reply,
                 stop_on_meeting=stop_on_meeting,
                 stop_on_company_reply=stop_on_company_reply,
+                exclude_contacted=exclude_contacted,
+                max_per_company=max_per_company,
+                priority=priority,
+                allocation_mode=allocation_mode,
+                allocation_weight=allocation_weight,
+                reserved_slots=reserved_slots,
                 open_tracking=open_tracking,
                 link_tracking=link_tracking,
                 text_only=text_only,
@@ -3669,6 +4314,7 @@ class AsyncCampaigns(AsyncAPIResource):
                 ramp_ceiling=ramp_ceiling,
                 warmup_graduation=warmup_graduation,
                 esp_match_mode=esp_match_mode,
+                esp_rules=esp_rules,
                 max_new_leads_per_day=max_new_leads_per_day,
                 prioritize_new_leads=prioritize_new_leads,
                 entry_delay_minutes=entry_delay_minutes,
@@ -4229,7 +4875,8 @@ class AsyncCampaigns(AsyncAPIResource):
         self,
         campaign_id: str,
         *,
-        segment_ids: Sequence[str],
+        segment_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        initial_segment_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignSegments:
         """Replace a campaign's linked segments.
@@ -4242,11 +4889,17 @@ class AsyncCampaigns(AsyncAPIResource):
         Args:
             campaign_id: The campaign id.
             segment_ids: The segments to link, at most 20.
+            initial_segment_ids: Sent instead of *segment_ids*. Links these
+                only while the campaign is still a draft with no linked
+                segments, and otherwise answers ``409``
+                ``campaign_segments_not_initial`` and changes nothing.
         """
         return await self._put(
             f"/campaigns/{campaign_id}/segments",
             cast_to=CampaignSegments,
-            body={"segment_ids": list(segment_ids)},
+            body=drop_not_given(
+                {"segment_ids": segment_ids, "initial_segment_ids": initial_segment_ids}
+            ),
             options=options,
         )
 
@@ -4327,6 +4980,8 @@ class AsyncCampaigns(AsyncAPIResource):
         account_id: str,
         recipient: str,
         step_id: NotGivenOr[str] = NOT_GIVEN,
+        contact_id: NotGivenOr[str] = NOT_GIVEN,
+        expected_attachment_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignTestEmail:
         """Send one real preview email for a campaign step.
@@ -4336,6 +4991,12 @@ class AsyncCampaigns(AsyncAPIResource):
             account_id: The mailbox to send from.
             recipient: Where to send the preview.
             step_id: Which step to render; defaults to the first.
+            contact_id: Render for this contact instead of a sample. Needs the
+                ``READ_CONTACTS`` permission as well.
+            expected_attachment_ids: The attachments you reviewed for the step
+                (``[]`` for none). The test is refused with ``409``
+                ``test_attachments_changed`` unless the step sends exactly
+                these. An older server ignores it.
         """
         return await self._post(
             f"/campaigns/{campaign_id}/test-email",
@@ -4345,6 +5006,8 @@ class AsyncCampaigns(AsyncAPIResource):
                     "account_id": account_id,
                     "recipient": recipient,
                     "step_id": step_id,
+                    "contact_id": contact_id,
+                    "expected_attachment_ids": expected_attachment_ids,
                 }
             ),
             options=options,
@@ -4363,7 +5026,10 @@ class AsyncCampaigns(AsyncAPIResource):
     async def stop(
         self, campaign_id: str, *, options: RequestOptions | None = None
     ) -> CampaignRunState:
-        """Stop sending."""
+        """Stop sending.
+
+        Requires the ``SEND_CAMPAIGNS`` or the ``WRITE_CAMPAIGNS`` permission.
+        """
         return await self._post(
             f"/campaigns/{campaign_id}/stop",
             cast_to=CampaignRunState,
@@ -4410,7 +5076,8 @@ class AsyncCampaigns(AsyncAPIResource):
         """Stop up to 100 campaigns, with a result per campaign.
 
         Stopping sets a state, so a retry converges. Requires the
-        ``SEND_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+        ``BULK_CAMPAIGNS`` permission with ``SEND_CAMPAIGNS`` or
+        ``WRITE_CAMPAIGNS``.
         """
         return await self._post(
             "/campaigns/bulk/stop",
@@ -4524,15 +5191,24 @@ class AsyncCampaigns(AsyncAPIResource):
         campaign_id: str,
         contact_id: str,
         *,
+        effective: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignLeadHold:
         """Read whether one lead's flow is currently held.
 
         Requires the ``read_campaigns`` scope.
+
+        Args:
+            campaign_id: The campaign.
+            contact_id: The lead.
+            effective: ``True`` answers the hold routing enforces: a send
+                waiting for its outcome first (``send_recovery``), then
+                review, then the ordinary hold.
         """
         return await self._get(
             f"/campaigns/{campaign_id}/leads/{contact_id}/hold",
             cast_to=CampaignLeadHold,
+            query={"effective": effective},
             options=options,
         )
 
@@ -4543,6 +5219,7 @@ class AsyncCampaigns(AsyncAPIResource):
         *,
         until: NotGivenOr[str] = NOT_GIVEN,
         reason: NotGivenOr[str] = NOT_GIVEN,
+        only_if_unheld: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignLeadHold:
         """Park one contact's flow inside one campaign.
@@ -4558,8 +5235,13 @@ class AsyncCampaigns(AsyncAPIResource):
             until: RFC 3339 time the hold lifts. Omit it to hold with no end,
                 which only :meth:`resume_lead` lifts.
             reason: A note on why the lead is held.
+            only_if_unheld: Refuse with ``409`` ``lead_already_held`` instead of
+                replacing a hold the lead already has. An older server ignores
+                it and replaces the hold.
         """
-        body = drop_not_given({"until": until, "reason": reason})
+        body = drop_not_given(
+            {"until": until, "reason": reason, "only_if_unheld": only_if_unheld}
+        )
         return await self._post(
             f"/campaigns/{campaign_id}/leads/{contact_id}/pause",
             cast_to=CampaignLeadHold,
@@ -4572,16 +5254,32 @@ class AsyncCampaigns(AsyncAPIResource):
         campaign_id: str,
         contact_id: str,
         *,
+        expected_hold: NotGivenOr[LeadHold | Mapping[str, Any]] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> CampaignLeadHold:
         """Lift a lead's hold now.
 
         Resuming a lead that is not held succeeds. Requires the
         ``write_campaigns`` scope.
+
+        Args:
+            campaign_id: The campaign.
+            contact_id: The lead.
+            expected_hold: The hold you reviewed, as :meth:`lead_hold` answered
+                it. Only that exact hold is lifted; a different one answers
+                ``409`` ``lead_hold_changed``, and a lead waiting for review
+                or for a send to be confirmed ``lead_hold_not_resumable``. An
+                older server ignores it and lifts any ordinary hold.
         """
+        body = (
+            None
+            if isinstance(expected_hold, NotGiven)
+            else {"expected_hold": _hold_body(expected_hold)}
+        )
         return await self._post(
             f"/campaigns/{campaign_id}/leads/{contact_id}/resume",
             cast_to=CampaignLeadHold,
+            body=body,
             options=options,
         )
 
@@ -4589,7 +5287,10 @@ class AsyncCampaigns(AsyncAPIResource):
         self,
         campaign_id: str,
         *,
-        contact_ids: Sequence[str],
+        contact_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        expected_holds: NotGivenOr[
+            Sequence[CampaignLeadHoldRead | Mapping[str, Any]]
+        ] = NOT_GIVEN,
         until: NotGivenOr[str | None] = NOT_GIVEN,
         reason: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
@@ -4603,15 +5304,27 @@ class AsyncCampaigns(AsyncAPIResource):
 
         Args:
             campaign_id: The campaign.
-            contact_ids: The leads, 1 to 500.
+            contact_ids: The leads, 1 to 500. Leave it out when sending
+                *expected_holds*, which names the leads itself.
+            expected_holds: The holds you reviewed: the ``results`` of
+                :meth:`bulk_lead_holds`, or ``{"contact_id", "hold"}`` rows
+                with ``None`` for a lead that had none. Each lead is written
+                only while its hold is still that one; otherwise its row
+                answers ``lead_already_held``, ``lead_hold_changed`` or
+                ``lead_hold_not_resumable``. Send it without *contact_ids*, so
+                a server that predates it refuses the call instead of writing
+                unguarded.
             until: RFC 3339 time the holds lift, or ``None`` for no end.
             reason: A note shown next to each hold.
         """
         return await self._post(
             f"/campaigns/{campaign_id}/leads/bulk/pause",
             cast_to=BulkMailboxResponse,
-            body=drop_not_given(
-                {"contact_ids": list(contact_ids), "until": until, "reason": reason}
+            body=_bulk_hold_body(
+                contact_ids=contact_ids,
+                expected_holds=expected_holds,
+                until=until,
+                reason=reason,
             ),
             options=options,
         )
@@ -4620,17 +5333,153 @@ class AsyncCampaigns(AsyncAPIResource):
         self,
         campaign_id: str,
         *,
-        contact_ids: Sequence[str],
+        contact_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        expected_holds: NotGivenOr[
+            Sequence[CampaignLeadHoldRead | Mapping[str, Any]]
+        ] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> BulkMailboxResponse:
         """Lift the hold on up to 500 leads of one campaign.
 
         Requires the ``WRITE_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+
+        Args:
+            campaign_id: The campaign.
+            contact_ids: The leads, 1 to 500. Leave it out when sending
+                *expected_holds*, which names the leads itself.
+            expected_holds: The holds you reviewed: the ``results`` of
+                :meth:`bulk_lead_holds`, or ``{"contact_id", "hold"}`` rows
+                with ``None`` for a lead that had none. Each lead is written
+                only while its hold is still that one; otherwise its row
+                answers ``lead_already_held``, ``lead_hold_changed`` or
+                ``lead_hold_not_resumable``. Send it without *contact_ids*, so
+                a server that predates it refuses the call instead of writing
+                unguarded.
         """
         return await self._post(
             f"/campaigns/{campaign_id}/leads/bulk/resume",
             cast_to=BulkMailboxResponse,
+            body=_bulk_hold_body(
+                contact_ids=contact_ids, expected_holds=expected_holds
+            ),
+            options=options,
+        )
+
+    async def bulk_lead_holds(
+        self,
+        campaign_id: str,
+        *,
+        contact_ids: Sequence[str],
+        options: RequestOptions | None = None,
+    ) -> CampaignLeadHolds:
+        """Read the effective hold of up to 500 leads at once. Writes nothing.
+
+        Pass the ``results`` to :meth:`bulk_pause_leads` or
+        :meth:`bulk_resume_leads` as *expected_holds* to change only leads
+        whose hold is still the one you read. Requires the
+        ``READ_CAMPAIGNS`` permission.
+
+        Args:
+            campaign_id: The campaign.
+            contact_ids: The contacts, 1 to 500. Repeats are read once.
+        """
+        return await self._post(
+            f"/campaigns/{campaign_id}/leads/bulk/holds",
+            cast_to=CampaignLeadHolds,
             body={"contact_ids": list(contact_ids)},
+            options=options,
+        )
+
+    async def record_external_reply(
+        self,
+        campaign_id: str,
+        contact_id: str,
+        *,
+        source: str,
+        note: NotGivenOr[str] = NOT_GIVEN,
+        stop_scope: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> ExternalRepliesChanged:
+        """Record that a lead replied somewhere Warmbly cannot see.
+
+        A lead has at most one current external reply per campaign, so
+        repeating the call changes nothing (``changed`` is ``0``). Requires
+        the ``WRITE_CAMPAIGNS`` permission.
+
+        Args:
+            campaign_id: The campaign that gets the credit.
+            contact_id: The lead.
+            source: Where they replied: ``email``, ``phone``, ``sms``,
+                ``linkedin``, ``whatsapp``, ``in_person`` or ``other``.
+            note: A note for the contact's timeline, up to 500 characters.
+            stop_scope: ``campaign`` (the default) pauses the lead here,
+                ``all_active`` also in every other active campaign, and
+                ``none`` leaves sending alone.
+        """
+        return await self._post(
+            f"/campaigns/{campaign_id}/leads/{contact_id}/external-reply",
+            cast_to=ExternalRepliesChanged,
+            body=_external_reply_body(source=source, note=note, stop_scope=stop_scope),
+            options=options,
+        )
+
+    async def bulk_record_external_replies(
+        self,
+        campaign_id: str,
+        *,
+        contact_ids: Sequence[str],
+        source: str,
+        note: NotGivenOr[str] = NOT_GIVEN,
+        stop_scope: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> ExternalRepliesChanged:
+        """Record an external reply for up to 500 leads of one campaign.
+
+        Leads already marked are skipped, and one contact that is not a lead
+        of the campaign fails the whole request. Requires the
+        ``WRITE_CAMPAIGNS`` and ``BULK_CAMPAIGNS`` permissions.
+
+        Args:
+            campaign_id: The campaign that gets the credit.
+            contact_ids: The leads, 1 to 500.
+            source: As on :meth:`record_external_reply`.
+            note: As on :meth:`record_external_reply`.
+            stop_scope: As on :meth:`record_external_reply`.
+        """
+        return await self._post(
+            f"/campaigns/{campaign_id}/leads/bulk/external-reply",
+            cast_to=ExternalRepliesChanged,
+            body=_external_reply_body(
+                source=source,
+                note=note,
+                stop_scope=stop_scope,
+                contact_ids=contact_ids,
+            ),
+            options=options,
+        )
+
+    async def undo_external_reply(
+        self,
+        campaign_id: str,
+        contact_id: str,
+        reply_id: str,
+        *,
+        options: RequestOptions | None = None,
+    ) -> ExternalRepliesChanged:
+        """Undo a recorded external reply and lift only the pauses it made.
+
+        Repeating it changes nothing. Requires the ``WRITE_CAMPAIGNS``
+        permission.
+
+        Args:
+            campaign_id: The campaign.
+            contact_id: The lead.
+            reply_id: The reply's id: ``external_reply.id`` on a row of
+                ``client.contacts.list_campaigns(contact_id)``.
+        """
+        return await self._delete(
+            f"/campaigns/{campaign_id}/leads/{contact_id}/external-reply/{reply_id}",
+            cast_to=ExternalRepliesChanged,
             options=options,
         )
 
@@ -4697,6 +5546,47 @@ class AsyncCampaigns(AsyncAPIResource):
         return await self._delete(
             f"/campaigns/{campaign_id}/placement-monitor",
             cast_to=PlacementMonitorDeleted,
+            options=options,
+        )
+
+    async def sender_capacity(
+        self,
+        *,
+        account_id: NotGivenOr[str] = NOT_GIVEN,
+        campaign_id: NotGivenOr[str] = NOT_GIVEN,
+        priority: NotGivenOr[str] = NOT_GIVEN,
+        allocation_mode: NotGivenOr[str] = NOT_GIVEN,
+        allocation_weight: NotGivenOr[int] = NOT_GIVEN,
+        reserved_slots: NotGivenOr[int] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> SenderCapacity:
+        """See how mailboxes' daily capacity is shared between campaigns.
+
+        Pass *account_id* for one mailbox, *campaign_id* for a campaign's
+        pool, or both for one mailbox of that pool. With *campaign_id* the
+        campaign is assumed to be active, and the sharing settings preview a
+        change without saving it; save it with :meth:`update`. Requires the
+        ``READ_CAMPAIGNS`` permission.
+
+        Args:
+            account_id: The mailbox.
+            campaign_id: The campaign.
+            priority: Preview this priority, as on :meth:`create`.
+            allocation_mode: Preview this mode, as on :meth:`create`.
+            allocation_weight: Preview this weight, as on :meth:`create`.
+            reserved_slots: Preview this reservation, as on :meth:`create`.
+        """
+        return await self._get(
+            "/campaigns/sender-capacity",
+            cast_to=SenderCapacity,
+            query={
+                "account_id": account_id,
+                "campaign_id": campaign_id,
+                "priority": priority,
+                "allocation_mode": allocation_mode,
+                "allocation_weight": allocation_weight,
+                "reserved_slots": reserved_slots,
+            },
             options=options,
         )
 

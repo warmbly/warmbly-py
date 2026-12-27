@@ -61,11 +61,23 @@ def main() -> None:
     report = client.campaigns.preflight(campaign.id)
     print("preflight ready:", report.ready, "errors:", report.errors)
 
+    # See how the mailbox's day would be split if this campaign had priority.
+    # Nothing is saved: pass the same settings to update() to keep them.
+    capacity = client.campaigns.sender_capacity(
+        campaign_id=campaign.id, priority="high"
+    )
+    for sender in capacity.senders:
+        for share in sender.campaigns:
+            print(
+                f"{sender.email} / {share.name}: {share.expected_today} today"
+                f" (was {share.previous_expected_today})"
+            )
+
     # Launch it, then read the activity log.
     client.campaigns.start(campaign.id)
     print("started")
     for entry in client.campaigns.logs(campaign.id, limit=20):
-        print("  log:", entry.event, entry.message)
+        print("  log:", entry.event_type, entry.message)
 
     # Pause it again.
     client.campaigns.stop(campaign.id)

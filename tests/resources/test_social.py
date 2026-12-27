@@ -743,6 +743,81 @@ def _page(items: list[dict[str, Any]], cursor: str | None = None) -> dict[str, A
 # -- table of single-call methods ------------------------------------------------
 
 
+INVITE_PAUSE = "3 of 40 invitations accepted, below the 10% threshold."
+CAPACITY_CAMPAIGN = "8f1d6b2e-2b7a-4c9e-9a1f-0e6d4c3b2a10"
+
+
+def _assert_invite_pause(account: Any) -> None:
+    assert account.id == AID
+    assert account.invite_pause == INVITE_PAUSE
+
+
+def _capacity() -> dict[str, Any]:
+    # graphkit.SocialCapacity: this payload is camelCase on the wire.
+    return {
+        "accountId": AID,
+        "timezone": "Europe/Budapest",
+        "asOf": "2026-12-26T09:00:00Z",
+        "status": "active",
+        "actions": [
+            {
+                "type": "invite",
+                "dailyLimit": 20,
+                "used": 4,
+                "remaining": 16,
+                "weeklyLimit": 100,
+                "weeklyUsed": 31,
+            }
+        ],
+        "campaigns": [
+            {
+                "campaignId": CAPACITY_CAMPAIGN,
+                "name": "Q1",
+                "priority": "high",
+                "allocationMode": "weighted",
+                "allocationWeight": 20,
+                "reservedSlots": 2,
+                "action": "invite",
+                "used": 4,
+                "expectedToday": 12,
+                "previousExpectedToday": 9,
+                "demand": 30,
+                "nextAt": "2026-12-26T09:20:00Z",
+                "reason": "",
+            }
+        ],
+        "queue": [
+            {
+                "campaignId": "other",
+                "name": "Other campaigns",
+                "action": "message",
+                "followUp": True,
+                "at": "2026-12-26T09:20:00Z",
+            }
+        ],
+    }
+
+
+def _assert_capacity(cap: Any) -> None:
+    assert cap.account_id == AID
+    assert cap.as_of == "2026-12-26T09:00:00Z"
+    assert (cap.timezone, cap.status) == ("Europe/Budapest", "active")
+    action = cap.actions[0]
+    assert (action.type, action.daily_limit, action.used) == ("invite", 20, 4)
+    assert (action.remaining, action.weekly_limit, action.weekly_used) == (16, 100, 31)
+    row = cap.campaigns[0]
+    assert row.campaign_id == CAPACITY_CAMPAIGN
+    assert (row.priority, row.allocation_mode) == ("high", "weighted")
+    assert (row.allocation_weight, row.reserved_slots) == (20, 2)
+    assert (row.expected_today, row.previous_expected_today) == (12, 9)
+    assert (row.demand, row.next_at) == (30, "2026-12-26T09:20:00Z")
+    queued = cap.queue[0]
+    assert (queued.campaign_id, queued.follow_up) == ("other", True)
+    assert queued.at == "2026-12-26T09:20:00Z"
+    for model in (cap, action, row, queued):
+        assert not model.model_extra
+
+
 @dataclass
 class Case:
     """One call: what the SDK sends and what it must make of the answer."""
@@ -1010,6 +1085,31 @@ CASES: list[Case] = [
         f"/social/accounts/{AID}/resume",
         response=_account(),
         check=_assert_account,
+    ),
+    Case(
+        "resume_invites",
+        lambda s: s.resume_invites(AID),
+        "POST",
+        f"/social/accounts/{AID}/resume-invites",
+        response=_account() | {"invite_pause": INVITE_PAUSE},
+        check=_assert_invite_pause,
+    ),
+    Case(
+        "account_capacity",
+        lambda s: s.account_capacity(AID),
+        "GET",
+        f"/social/accounts/{AID}/capacity",
+        response=_capacity(),
+        check=_assert_capacity,
+    ),
+    Case(
+        "account_capacity_preview",
+        lambda s: s.account_capacity(AID, campaign_id=CAPACITY_CAMPAIGN),
+        "GET",
+        f"/social/accounts/{AID}/capacity",
+        query={"campaign_id": CAPACITY_CAMPAIGN},
+        response=_capacity(),
+        check=_assert_capacity,
     ),
     Case(
         "resync_account",

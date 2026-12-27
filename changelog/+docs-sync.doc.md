@@ -1,0 +1,1 @@
+The `warmup_days` docstrings now say it is a weekday bitmask, `campaigns.stop` and `bulk_stop` name both permissions that allow them, the realtime guide covers mailbox-restricted keys, and `examples/campaigns.py` reads `event_type` from the activity log.

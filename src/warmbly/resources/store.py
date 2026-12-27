@@ -64,6 +64,7 @@ __all__ = [
     "StoreMailAuth",
     "StoreMailServer",
     "StoreMailbox",
+    "StoreMailboxRenewalTerms",
     "StoreNextBundle",
     "StoreOrder",
     "StoreOrderStep",
@@ -111,13 +112,26 @@ class StoreNextBundle(BaseModel):
     """The next monthly charge: ``amount_micros`` on ``charge_on``.
 
     It covers ``mailboxes`` purchased mailboxes and ``social_seats`` social
-    accounts Warmbly bills.
+    accounts Warmbly bills. ``auto_reload_enabled`` is whether the balance tops
+    itself up before then.
     """
 
     charge_on: str | None = None
     mailboxes: int | None = None
+    auto_reload_enabled: bool | None = None
     social_seats: int | None = None
     amount_micros: int | None = None
+
+
+class StoreMailboxRenewalTerms(BaseModel):
+    """How mailboxes renew without automatic reload.
+
+    The saved card covers a shortfall ``lead_days`` before the renewal, never
+    charging less than ``min_card_charge_micros``.
+    """
+
+    lead_days: int | None = None
+    min_card_charge_micros: int | None = None
 
 
 class StoreDisconnected(BaseModel):
@@ -163,6 +177,10 @@ class StoreStatus(BaseModel):
     can). Everything already bought keeps working either way.
     ``after_first_year_increase_micros`` is what each mailbox's monthly price
     rises by from its second year (``None`` when it does not rise).
+    ``next_bundle_unavailable`` is ``True`` when the next charge could not be
+    worked out, so an empty ``next_bundle`` does not mean nothing is due.
+    ``mailbox_renewal_without_auto_reload`` is how mailboxes renew for a buyer
+    who leaves automatic reload off.
     """
 
     enabled: bool | None = None
@@ -189,6 +207,8 @@ class StoreStatus(BaseModel):
     min_card_charge_micros: int | None = None
     billing_day: int | None = None
     next_bundle: StoreNextBundle | None = None
+    next_bundle_unavailable: bool | None = None
+    mailbox_renewal_without_auto_reload: StoreMailboxRenewalTerms | None = None
     default_forwarding_url: str | None = None
     photos: bool | None = None
 

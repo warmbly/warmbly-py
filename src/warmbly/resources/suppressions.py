@@ -52,11 +52,15 @@ class SuppressedRecipient(BaseModel):
 class SuppressionsAdded(BaseModel):
     """The result of adding entries.
 
-    ``skipped`` lists the values that were neither a valid address nor a valid
-    domain; everything else was added or already present.
+    ``added`` counts the distinct addresses and domains written. ``skipped``
+    lists the values that were neither one valid address nor a valid domain.
+    ``unchanged`` counts addresses already blocked by an unsubscribe,
+    complaint or bounce, which keep that entry; it is ``None`` when there were
+    none.
     """
 
     added: int | None = None
+    unchanged: int | None = None
     skipped: Sequence[str] = []
 
 
@@ -112,7 +116,8 @@ class Suppressions(SyncAPIResource):
 
         Args:
             entries: Up to 5000 entries. Each is either a bare string — an
-                address, or a domain with or without a leading ``@`` — or a
+                address (a display name is dropped), or a domain with or
+                without a leading ``@`` — or a
                 mapping of ``{"value": ..., "reason": ...}``.
             reason: Applied to every entry that carries no reason of its own.
         """
@@ -170,7 +175,8 @@ class AsyncSuppressions(AsyncAPIResource):
 
         Args:
             entries: Up to 5000 entries. Each is either a bare string — an
-                address, or a domain with or without a leading ``@`` — or a
+                address (a display name is dropped), or a domain with or
+                without a leading ``@`` — or a
                 mapping of ``{"value": ..., "reason": ...}``.
             reason: Applied to every entry that carries no reason of its own.
         """

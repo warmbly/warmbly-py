@@ -1,0 +1,1 @@
+Campaigns gained `esp_rules` (what to do with leads on each email provider, with an optional daily limit), `exclude_contacted` and `max_per_company`, on create, update and the `Campaign` model. A lead whose provider is skipped has the `skipped` lead status.

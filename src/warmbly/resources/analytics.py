@@ -297,6 +297,11 @@ class Analytics(SyncAPIResource):
     ) -> AnalyticsResult:
         """Retrieve analytics for a single campaign.
 
+        ``summary["external_replies"]`` counts the replies recorded by hand
+        in the period, and ``summary["total_responses"]`` the distinct
+        contacts who answered either way. Recorded replies leave ``replies``
+        and the reply rates unchanged.
+
         Args:
             campaign_id: The campaign id.
             from_: Optional start of the reporting window (RFC3339).
@@ -622,6 +627,11 @@ class AsyncAnalytics(AsyncAPIResource):
         options: RequestOptions | None = None,
     ) -> AnalyticsResult:
         """Retrieve analytics for a single campaign.
+
+        ``summary["external_replies"]`` counts the replies recorded by hand
+        in the period, and ``summary["total_responses"]`` the distinct
+        contacts who answered either way. Recorded replies leave ``replies``
+        and the reply rates unchanged.
 
         Args:
             campaign_id: The campaign id.

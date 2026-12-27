@@ -354,12 +354,16 @@ class SendLifecycleState(BaseModel):
     ``state`` is ``active`` (in rotation), ``resting`` (pulled out to recover
     on warmup traffic alone, and returning on its own once it has), or
     ``reserve`` (held back by its owner, and never entered or left
-    automatically).
+    automatically). ``advisor_cap`` is a temporary daily campaign maximum the
+    Advisor set (``0`` pauses campaigns on the mailbox) and ``advisor_reason``
+    why; releasing the mailbox clears it.
     """
 
     state: str | None = None
     since: str | None = None
     reason: str | None = None
+    advisor_cap: int | None = None
+    advisor_reason: str | None = None
 
 
 class MailboxSyncState(BaseModel):
@@ -1173,7 +1177,9 @@ class MailboxGrant(BaseModel):
 
     ``provider`` is ``google`` or ``microsoft``. ``mailboxes`` counts the
     mailboxes connected through it, and ``purchased`` marks a grant that came
-    with a domain bought through the store.
+    with a domain bought through the store. ``covers_tenant`` is ``True`` when
+    the tenant's administrator proved the grant, so ``domains`` grows as
+    domains are added to the tenant.
     """
 
     id: str | None = None
@@ -1187,6 +1193,7 @@ class MailboxGrant(BaseModel):
     created_at: str | None = None
     mailboxes: int | None = None
     purchased: bool | None = None
+    covers_tenant: bool | None = None
 
 
 class GoogleGrantStart(BaseModel):
@@ -1721,6 +1728,7 @@ def _connect_smtp_body(
     imap: Mapping[str, Any],
     name: NotGivenOr[str],
     warmup: NotGivenOr[Mapping[str, Any]],
+    warmup_days: NotGivenOr[int],
 ) -> dict[str, Any]:
     return drop_not_given(
         {
@@ -1729,6 +1737,7 @@ def _connect_smtp_body(
             "smtp": dict(smtp),
             "imap": dict(imap),
             "warmup": warmup,
+            "warmup_days": warmup_days,
         }
     )
 
@@ -1843,6 +1852,10 @@ class Emails(SyncAPIResource):
     ) -> SyncCursorPage[EmailAccount]:
         """List connected email accounts (auto-paginating).
 
+        Requires the ``READ_EMAILS`` permission. With only ``READ_UNIBOX`` the
+        rows carry each mailbox's identity, signature, status and tags, and
+        its settings read ``None``.
+
         Args:
             q: Search string matched against the address and display name.
             tag: Restrict to accounts carrying this tag.
@@ -1946,7 +1959,9 @@ class Emails(SyncAPIResource):
             warmup_tag: The warmup pool tag.
             warmup_start_time: Daily warmup window start (``"HH:MM"``).
             warmup_end_time: Daily warmup window end (``"HH:MM"``).
-            warmup_days: Number of days in the warmup week.
+            warmup_days: The weekdays warmup sends on, as a Monday-first bitmask:
+                ``31`` is Monday to Friday, ``127`` every day and ``0`` follows
+                the sending plan.
             warmup_volume_mode: ``"auto"`` writes the recommended ramp and,
                 while a live campaign uses the mailbox, gives the campaign the
                 send slots it needs; ``"manual"`` applies ``warmup_base``,
@@ -2623,6 +2638,7 @@ class Emails(SyncAPIResource):
         imap: Mapping[str, Any],
         name: NotGivenOr[str] = NOT_GIVEN,
         warmup: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        warmup_days: NotGivenOr[int] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> MailboxConnected:
         """Connect one SMTP/IMAP mailbox with its credentials.
@@ -2640,13 +2656,20 @@ class Emails(SyncAPIResource):
             warmup: Starts warmup as the mailbox connects: ``{"enabled": True}``
                 plus optional ``start``, ``max``, ``increase`` and
                 ``reply_rate`` (1-100); an omitted setting keeps the default.
+            warmup_days: The weekdays warmup sends on, as on :meth:`update`.
+                Setting it alone leaves warmup off.
             options: Per-request overrides.
         """
         return self._post(
             "/emails/connect/smtp-imap",
             cast_to=MailboxConnected,
             body=_connect_smtp_body(
-                email=email, smtp=smtp, imap=imap, name=name, warmup=warmup
+                email=email,
+                smtp=smtp,
+                imap=imap,
+                name=name,
+                warmup=warmup,
+                warmup_days=warmup_days,
             ),
             options=options,
         )
@@ -2666,7 +2689,8 @@ class Emails(SyncAPIResource):
 
         Args:
             accounts: The mailboxes, each ``{"email", "smtp", "imap"}`` plus
-                an optional ``name``, shaped like :meth:`connect_smtp_imap`.
+                an optional ``name`` and ``warmup_days``, shaped like
+                :meth:`connect_smtp_imap`.
             warmup: The warmup every connected mailbox starts with, shaped
                 like :meth:`connect_smtp_imap`'s *warmup*.
             options: Per-request overrides.
@@ -3211,7 +3235,10 @@ class Emails(SyncAPIResource):
             import_options: ``has_header``, ``shared_password``,
                 ``on_existing``, ``save_mapping``, ``settings`` (tag ids,
                 limits, warmup, reply-to, signature, timezone),
-                ``tracking_domains`` and ``redirects``.
+                ``tracking_domains`` and ``redirects``. ``settings`` takes
+                ``warmup_days`` for new mailboxes; set
+                ``update_existing_warmup_days`` to apply it to connected ones
+                too, which also needs the ``WRITE_EMAILS`` permission.
         """
         return self._client.request(
             cast_to=MailboxImportPreview,
@@ -4013,6 +4040,7 @@ class Emails(SyncAPIResource):
         *,
         session_id: str,
         mailbox_link_account: NotGivenOr[str] = NOT_GIVEN,
+        auto_add: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> VendorConnection:
         """Finish a prepared GraphKit mailbox link and save it as a vendor account.
@@ -4022,12 +4050,19 @@ class Emails(SyncAPIResource):
         Args:
             session_id: The prepared link's ``session_id``.
             mailbox_link_account: The GraphKit mailbox link account id.
+            auto_add: Whether a new connection also imports non-admin addresses
+                added later (the server defaults to ``True``). A repeat keeps
+                the saved setting.
         """
         return self._post(
             "/emails/vendors/graphkit/link/complete",
             cast_to=VendorConnection,
             body=drop_not_given(
-                {"session_id": session_id, "mailbox_link_account": mailbox_link_account}
+                {
+                    "session_id": session_id,
+                    "mailbox_link_account": mailbox_link_account,
+                    "auto_add": auto_add,
+                }
             ),
             options=options,
         )
@@ -4046,6 +4081,10 @@ class AsyncEmails(AsyncAPIResource):
         options: RequestOptions | None = None,
     ) -> AsyncPaginator[EmailAccount]:
         """List connected email accounts (auto-paginating).
+
+        Requires the ``READ_EMAILS`` permission. With only ``READ_UNIBOX`` the
+        rows carry each mailbox's identity, signature, status and tags, and
+        its settings read ``None``.
 
         Args:
             q: Search string matched against the address and display name.
@@ -4152,7 +4191,9 @@ class AsyncEmails(AsyncAPIResource):
             warmup_tag: The warmup pool tag.
             warmup_start_time: Daily warmup window start (``"HH:MM"``).
             warmup_end_time: Daily warmup window end (``"HH:MM"``).
-            warmup_days: Number of days in the warmup week.
+            warmup_days: The weekdays warmup sends on, as a Monday-first bitmask:
+                ``31`` is Monday to Friday, ``127`` every day and ``0`` follows
+                the sending plan.
             warmup_volume_mode: ``"auto"`` writes the recommended ramp and,
                 while a live campaign uses the mailbox, gives the campaign the
                 send slots it needs; ``"manual"`` applies ``warmup_base``,
@@ -4833,6 +4874,7 @@ class AsyncEmails(AsyncAPIResource):
         imap: Mapping[str, Any],
         name: NotGivenOr[str] = NOT_GIVEN,
         warmup: NotGivenOr[Mapping[str, Any]] = NOT_GIVEN,
+        warmup_days: NotGivenOr[int] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> MailboxConnected:
         """Connect one SMTP/IMAP mailbox with its credentials.
@@ -4850,13 +4892,20 @@ class AsyncEmails(AsyncAPIResource):
             warmup: Starts warmup as the mailbox connects: ``{"enabled": True}``
                 plus optional ``start``, ``max``, ``increase`` and
                 ``reply_rate`` (1-100); an omitted setting keeps the default.
+            warmup_days: The weekdays warmup sends on, as on :meth:`update`.
+                Setting it alone leaves warmup off.
             options: Per-request overrides.
         """
         return await self._post(
             "/emails/connect/smtp-imap",
             cast_to=MailboxConnected,
             body=_connect_smtp_body(
-                email=email, smtp=smtp, imap=imap, name=name, warmup=warmup
+                email=email,
+                smtp=smtp,
+                imap=imap,
+                name=name,
+                warmup=warmup,
+                warmup_days=warmup_days,
             ),
             options=options,
         )
@@ -4876,7 +4925,8 @@ class AsyncEmails(AsyncAPIResource):
 
         Args:
             accounts: The mailboxes, each ``{"email", "smtp", "imap"}`` plus
-                an optional ``name``, shaped like :meth:`connect_smtp_imap`.
+                an optional ``name`` and ``warmup_days``, shaped like
+                :meth:`connect_smtp_imap`.
             warmup: The warmup every connected mailbox starts with, shaped
                 like :meth:`connect_smtp_imap`'s *warmup*.
             options: Per-request overrides.
@@ -5421,7 +5471,10 @@ class AsyncEmails(AsyncAPIResource):
             import_options: ``has_header``, ``shared_password``,
                 ``on_existing``, ``save_mapping``, ``settings`` (tag ids,
                 limits, warmup, reply-to, signature, timezone),
-                ``tracking_domains`` and ``redirects``.
+                ``tracking_domains`` and ``redirects``. ``settings`` takes
+                ``warmup_days`` for new mailboxes; set
+                ``update_existing_warmup_days`` to apply it to connected ones
+                too, which also needs the ``WRITE_EMAILS`` permission.
         """
         return await self._client.request(
             cast_to=MailboxImportPreview,
@@ -6225,6 +6278,7 @@ class AsyncEmails(AsyncAPIResource):
         *,
         session_id: str,
         mailbox_link_account: NotGivenOr[str] = NOT_GIVEN,
+        auto_add: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> VendorConnection:
         """Finish a prepared GraphKit mailbox link and save it as a vendor account.
@@ -6234,12 +6288,19 @@ class AsyncEmails(AsyncAPIResource):
         Args:
             session_id: The prepared link's ``session_id``.
             mailbox_link_account: The GraphKit mailbox link account id.
+            auto_add: Whether a new connection also imports non-admin addresses
+                added later (the server defaults to ``True``). A repeat keeps
+                the saved setting.
         """
         return await self._post(
             "/emails/vendors/graphkit/link/complete",
             cast_to=VendorConnection,
             body=drop_not_given(
-                {"session_id": session_id, "mailbox_link_account": mailbox_link_account}
+                {
+                    "session_id": session_id,
+                    "mailbox_link_account": mailbox_link_account,
+                    "auto_add": auto_add,
+                }
             ),
             options=options,
         )

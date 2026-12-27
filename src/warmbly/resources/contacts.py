@@ -56,6 +56,7 @@ __all__ = [
     "Contacts",
     "ContactsAdded",
     "CustomFieldKeys",
+    "ExternalReply",
     "LeadHold",
     "ResearchBatchQueued",
 ]
@@ -107,6 +108,23 @@ class LeadHold(BaseModel):
     until: str | None = None
     reason: str | None = None
     source: str | None = None
+
+
+class ExternalReply(BaseModel):
+    """A reply somebody recorded by hand, received outside Warmbly.
+
+    ``source`` is ``email``, ``phone``, ``sms``, ``linkedin``, ``whatsapp``,
+    ``in_person`` or ``other``; ``stop_scope`` is ``campaign``,
+    ``all_active`` or ``none``. Pass ``id`` to
+    ``client.campaigns.undo_external_reply`` to take it back.
+    """
+
+    id: str
+    source: str | None = None
+    note: str | None = None
+    stop_scope: str | None = None
+    recorded_by: str | None = None
+    recorded_at: str | None = None
 
 
 class ContactSocialIdentity(BaseModel):
@@ -316,7 +334,8 @@ class ContactTimelineEntry(BaseModel):
     ``reply_received``, ``deliverability``, ``suppressed``, ``note``,
     ``meeting_booked`` / ``_rescheduled`` / ``_canceled``, ``contact_created``,
     ``campaign_added`` / ``_removed``, ``category_added`` / ``_removed``,
-    ``form_submitted`` or ``page_hit``) and ``at`` is when it happened; the
+    ``form_submitted``, ``page_hit``, ``external_reply`` or
+    ``external_reply_undone``) and ``at`` is when it happened; the
     rest of the fields are whichever ones that kind carries.
 
     On an open or a click, ``machine`` is ``True`` when the hit came from an
@@ -546,7 +565,9 @@ class ContactCampaignState(BaseModel):
     latest step and ``follow_up_sender`` is how later steps pick theirs
     (``same``, ``same_domain`` or ``rotate``). ``hold`` is present only while
     the lead's flow is parked, and ``cc`` lists the contacts copied on every
-    email to this lead.
+    email to this lead. ``lead_status`` can be ``skipped``: the campaign does
+    not email this lead's provider. ``external_reply`` is a reply recorded by
+    hand, while it stands.
     """
 
     campaign_id: str | None = None
@@ -558,6 +579,7 @@ class ContactCampaignState(BaseModel):
     sender_email: str | None = None
     follow_up_sender: str | None = None
     hold: LeadHold | None = None
+    external_reply: ExternalReply | None = None
     cc: Sequence[dict[str, Any]] = []
     steps: Sequence[dict[str, Any]] = []
     completed_steps: int | None = None
@@ -719,6 +741,7 @@ def _import_options(
     segment_ids: NotGivenOr[Sequence[str]],
     skip_active_in_other_campaigns: NotGivenOr[bool],
     subscribed_default: NotGivenOr[bool],
+    expected_updated_at: NotGivenOr[str],
 ) -> dict[str, Any]:
     """Build the body shared by saving a draft and starting an import."""
     return drop_not_given(
@@ -735,6 +758,7 @@ def _import_options(
             "segment_ids": _ids(segment_ids),
             "skip_active_in_other_campaigns": skip_active_in_other_campaigns,
             "subscribed_default": subscribed_default,
+            "expected_updated_at": expected_updated_at,
         }
     )
 
@@ -821,7 +845,10 @@ class Contacts(SyncAPIResource):
                 ``ends_with``, ``contains`` or ``not_contains``. A contact
                 without the field matches the two negations.
             campaign_ids: Contacts must be in *all* these campaigns.
-            lead_status: Derived lead status; requires exactly one campaign id.
+            lead_status: Derived lead status (``pending``, ``active``,
+                ``completed``, ``replied``, ``bounced``, ``failed``,
+                ``paused``, ``undeliverable``, ``skipped`` or
+                ``unsubscribed``); requires exactly one campaign id.
             engagement: Lead engagement (``opened``, ``not_opened``, ...),
                 ANDed with *lead_status*; also requires exactly one campaign id.
             category_ids: Contacts must carry *all* these categories.
@@ -1221,6 +1248,7 @@ class Contacts(SyncAPIResource):
         segment_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         skip_active_in_other_campaigns: NotGivenOr[bool] = NOT_GIVEN,
         subscribed_default: NotGivenOr[bool] = NOT_GIVEN,
+        expected_updated_at: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> ContactImport:
         """Autosave a draft's mapping and options so a reload resumes it.
@@ -1246,6 +1274,10 @@ class Contacts(SyncAPIResource):
                 *campaign_ids* while their sequence runs elsewhere.
             subscribed_default: What new contacts inherit when no
                 ``subscribed`` column is mapped (the server defaults to true).
+            expected_updated_at: The import's ``updated_at`` as you last read
+                it. The call goes through only while the draft is still at
+                that revision, and otherwise answers ``409``
+                ``contact_import_draft_changed``. An older server ignores it.
         """
         return self._patch(
             f"/contacts/imports/{import_id}",
@@ -1259,6 +1291,7 @@ class Contacts(SyncAPIResource):
                 segment_ids=segment_ids,
                 skip_active_in_other_campaigns=skip_active_in_other_campaigns,
                 subscribed_default=subscribed_default,
+                expected_updated_at=expected_updated_at,
             ),
             options=options,
         )
@@ -1300,6 +1333,7 @@ class Contacts(SyncAPIResource):
         segment_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         skip_active_in_other_campaigns: NotGivenOr[bool] = NOT_GIVEN,
         subscribed_default: NotGivenOr[bool] = NOT_GIVEN,
+        expected_updated_at: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> ContactImport:
         """Start a draft import. It runs in the background.
@@ -1321,6 +1355,10 @@ class Contacts(SyncAPIResource):
                 *campaign_ids* while their sequence runs elsewhere.
             subscribed_default: What new contacts inherit when no
                 ``subscribed`` column is mapped.
+            expected_updated_at: The import's ``updated_at`` as you last read
+                it. The call goes through only while the draft is still at
+                that revision, and otherwise answers ``409``
+                ``contact_import_draft_changed``. An older server ignores it.
         """
         return self._post(
             f"/contacts/imports/{import_id}/start",
@@ -1334,6 +1372,7 @@ class Contacts(SyncAPIResource):
                 segment_ids=segment_ids,
                 skip_active_in_other_campaigns=skip_active_in_other_campaigns,
                 subscribed_default=subscribed_default,
+                expected_updated_at=expected_updated_at,
             ),
             options=options,
         )
@@ -1820,7 +1859,10 @@ class AsyncContacts(AsyncAPIResource):
                 ``ends_with``, ``contains`` or ``not_contains``. A contact
                 without the field matches the two negations.
             campaign_ids: Contacts must be in *all* these campaigns.
-            lead_status: Derived lead status; requires exactly one campaign id.
+            lead_status: Derived lead status (``pending``, ``active``,
+                ``completed``, ``replied``, ``bounced``, ``failed``,
+                ``paused``, ``undeliverable``, ``skipped`` or
+                ``unsubscribed``); requires exactly one campaign id.
             engagement: Lead engagement (``opened``, ``not_opened``, ...),
                 ANDed with *lead_status*; also requires exactly one campaign id.
             category_ids: Contacts must carry *all* these categories.
@@ -2220,6 +2262,7 @@ class AsyncContacts(AsyncAPIResource):
         segment_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         skip_active_in_other_campaigns: NotGivenOr[bool] = NOT_GIVEN,
         subscribed_default: NotGivenOr[bool] = NOT_GIVEN,
+        expected_updated_at: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> ContactImport:
         """Autosave a draft's mapping and options so a reload resumes it.
@@ -2245,6 +2288,10 @@ class AsyncContacts(AsyncAPIResource):
                 *campaign_ids* while their sequence runs elsewhere.
             subscribed_default: What new contacts inherit when no
                 ``subscribed`` column is mapped (the server defaults to true).
+            expected_updated_at: The import's ``updated_at`` as you last read
+                it. The call goes through only while the draft is still at
+                that revision, and otherwise answers ``409``
+                ``contact_import_draft_changed``. An older server ignores it.
         """
         return await self._patch(
             f"/contacts/imports/{import_id}",
@@ -2258,6 +2305,7 @@ class AsyncContacts(AsyncAPIResource):
                 segment_ids=segment_ids,
                 skip_active_in_other_campaigns=skip_active_in_other_campaigns,
                 subscribed_default=subscribed_default,
+                expected_updated_at=expected_updated_at,
             ),
             options=options,
         )
@@ -2299,6 +2347,7 @@ class AsyncContacts(AsyncAPIResource):
         segment_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         skip_active_in_other_campaigns: NotGivenOr[bool] = NOT_GIVEN,
         subscribed_default: NotGivenOr[bool] = NOT_GIVEN,
+        expected_updated_at: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> ContactImport:
         """Start a draft import. It runs in the background.
@@ -2320,6 +2369,10 @@ class AsyncContacts(AsyncAPIResource):
                 *campaign_ids* while their sequence runs elsewhere.
             subscribed_default: What new contacts inherit when no
                 ``subscribed`` column is mapped.
+            expected_updated_at: The import's ``updated_at`` as you last read
+                it. The call goes through only while the draft is still at
+                that revision, and otherwise answers ``409``
+                ``contact_import_draft_changed``. An older server ignores it.
         """
         return await self._post(
             f"/contacts/imports/{import_id}/start",
@@ -2333,6 +2386,7 @@ class AsyncContacts(AsyncAPIResource):
                 segment_ids=segment_ids,
                 skip_active_in_other_campaigns=skip_active_in_other_campaigns,
                 subscribed_default=subscribed_default,
+                expected_updated_at=expected_updated_at,
             ),
             options=options,
         )

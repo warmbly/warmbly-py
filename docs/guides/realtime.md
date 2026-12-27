@@ -191,6 +191,13 @@ fair-use hold on it.
 `status` only, so refetch the order, domain or mailbox with `client.store`. They
 need `manage_emails`, and `intents=["STORE"]` selects all three.
 
+An API key restricted to certain mailboxes receives only events about those
+mailboxes. Mail activity that names no mailbox, such as `EMAIL_SENT`,
+`EMAIL_REPLIED` and `AI_DRAFT_READY`, is not delivered to it, and joining
+`account:<id>` for any other mailbox is refused. Use an unrestricted key to
+follow those. On `campaign:<id>` and `account:<id>` an event also needs its own
+permission, as on `org:<id>`.
+
 The `SOCIAL_*` events follow [social accounts](../reference/resources.md#social).
 `SOCIAL_ACCOUNT_UPDATED`, `SOCIAL_CONNECTION_UPDATED` and `SOCIAL_LINK_UPDATED`
 cover accounts, connect sessions and a linked GraphKit workspace, and need
