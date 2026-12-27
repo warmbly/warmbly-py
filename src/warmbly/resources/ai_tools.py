@@ -39,11 +39,17 @@ class AgentTool(BaseModel):
     ``description`` and ``input_schema``. In the ``openai`` format the same
     tool arrives as ``type="function"`` plus a ``function`` object holding the
     name, description and ``parameters`` schema.
+
+    In the default format ``risk`` is ``read``, ``write`` or ``send``, and
+    ``execution`` is what the workspace's agent policy does with a call:
+    ``automatic``, ``paused`` or ``blocked``.
     """
 
     name: str | None = None
     description: str | None = None
     input_schema: dict[str, Any] | None = None
+    risk: str | None = None
+    execution: str | None = None
     type: str | None = None
     function: dict[str, Any] | None = None
 
@@ -103,8 +109,8 @@ class AITools(SyncAPIResource):
                 takes none.
 
         Raises:
-            NotFoundError: The tool does not exist, or is send-class and so is
-                never callable over this surface.
+            NotFoundError: The tool does not exist, or sends mail and the
+                workspace's agent policy does not allow this credential to.
             PermissionDeniedError: The credential lacks the tool's permission.
             UnprocessableEntityError: The tool itself failed; the message is
                 the tool's own, for the agent to read and react to.
@@ -155,8 +161,8 @@ class AsyncAITools(AsyncAPIResource):
                 takes none.
 
         Raises:
-            NotFoundError: The tool does not exist, or is send-class and so is
-                never callable over this surface.
+            NotFoundError: The tool does not exist, or sends mail and the
+                workspace's agent policy does not allow this credential to.
             PermissionDeniedError: The credential lacks the tool's permission.
             UnprocessableEntityError: The tool itself failed; the message is
                 the tool's own, for the agent to read and react to.

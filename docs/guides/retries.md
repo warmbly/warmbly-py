@@ -6,16 +6,22 @@ request. You can tune or disable this globally or per request.
 
 ## What gets retried
 
-A request is retried when **both** of the following hold:
+A request is retried in two cases:
 
-1. **The method is safe to retry.** `GET`, `HEAD`, `OPTIONS`, `PUT`, and
-   `DELETE` are always considered retry-safe. `POST` is retried **only** when it
-   carries an `Idempotency-Key`, which the SDK adds automatically for you (see
-   [Idempotency keys](#idempotency-keys) below), so writes are safely retried in
-   practice.
-2. **The failure looks transient**, i.e. one of:
-    - a connection error that never reached the server, or a timeout;
-    - an HTTP status of **408**, **409**, **429**, or any **5xx** (`>= 500`).
+- **It never left.** A connection error where the connection could not be
+  opened is retried for every method, because the server never saw the
+  request.
+- **It may have arrived, and repeating it is safe.** A timeout or dropped
+  connection, or an HTTP status of **408**, **409**, **429** or any **5xx**
+  (`>= 500`), is retried only when the request is retry-safe: `GET`, `HEAD`,
+  `OPTIONS`, `PUT` and `DELETE` always are, and a `POST` or `PATCH` is when it
+  carries an `Idempotency-Key`. The SDK adds one to JSON `POST`s automatically
+  (see [Idempotency keys](#idempotency-keys) below), so writes are safely
+  retried in practice.
+
+A keyless `POST` or `PATCH`, such as a multipart upload, is therefore retried
+when the connection could not be opened, but not after a read timeout, so a
+lost answer cannot store the upload twice.
 
 Anything else (`400`, `401`, `403`, `404`, `422`, and other 4xx) is **not**
 retried and surfaces immediately as the corresponding
@@ -23,12 +29,12 @@ retried and surfaces immediately as the corresponding
 
 | Trigger | Retried? |
 | ------- | -------- |
-| Connection error (couldn't reach server) | Yes |
-| Timeout | Yes |
-| `408 Request Timeout` | Yes |
-| `409 Conflict` | Yes |
-| `429 Too Many Requests` | Yes (honors `Retry-After`) |
-| `5xx` server errors | Yes |
+| Connection error (couldn't reach server) | Yes, for every method |
+| Timeout or dropped connection | Yes, if retry-safe |
+| `408 Request Timeout` | Yes, if retry-safe |
+| `409 Conflict` | Yes, if retry-safe |
+| `429 Too Many Requests` | Yes, if retry-safe (honors `Retry-After`) |
+| `5xx` server errors | Yes, if retry-safe |
 | `400` / `401` / `403` / `404` / `422` | No |
 | Successful `2xx` | No |
 
@@ -36,8 +42,9 @@ retried and surfaces immediately as the corresponding
     Retrying a non-idempotent write could duplicate side effects. Since the SDK
     auto-attaches an `Idempotency-Key` to every JSON `POST`, your `create(...)`
     calls are retry-eligible by default. (Form-encoded POSTs, used internally
-    by the OAuth token endpoint, do not get an idempotency key and are not
-    retried.)
+    by the OAuth token endpoint, and multipart uploads do not get an
+    idempotency key, so they are retried only when the connection could not be
+    opened.)
 
 ## Backoff and jitter
 
@@ -131,6 +138,32 @@ client.campaigns.create(
     Reusing the same idempotency key for two intentionally-distinct creates will
     cause the second to be deduplicated against the first. Use a fresh key per
     logical operation.
+
+### When the outcome is unknown
+
+If the first request with a key reached the operation and then failed with a
+`5xx` (or never finished), the server cannot tell whether the change happened,
+so it refuses to run that key again and answers `409` with
+`ErrorCode.IDEMPOTENCY_OUTCOME_UNKNOWN`. Because the SDK retries a write with
+the same key, this is what a retried `5xx` can turn into. It is raised as a
+[`ConflictError`][warmbly.ConflictError] straight away: the SDK retries other
+`409` responses while attempts remain, but not this one, since the same key
+would only get the same answer:
+
+```python
+from warmbly import ConflictError, ErrorCode
+
+try:
+    client.campaigns.start(campaign_id)
+except ConflictError as exc:
+    if exc.code == ErrorCode.IDEMPOTENCY_OUTCOME_UNKNOWN:
+        # Check the campaign's state first; retry with a new key only if the
+        # change did not happen.
+        ...
+```
+
+A `429` leaves the key unused, so a retry after a rate limit runs the request
+normally.
 
 ## Timeouts
 

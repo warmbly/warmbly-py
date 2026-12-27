@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
-import pytest
+import logging
 
+import httpx
+import pytest
+import respx
+
+from warmbly import AsyncWarmbly, Warmbly
 from warmbly._utils._logs import redact, redact_headers
 
 _REDACTED = "[redacted]"
@@ -18,6 +23,7 @@ _REDACTED = "[redacted]"
     "token",
     [
         "wmbly_secretvalue123",
+        "wmagency_AgencyKey-123",
         "wmat_AccessToken-456",
         "wmrt_RefreshToken_789",
         "wmac_authcode0",
@@ -68,6 +74,13 @@ def test_redact_leaves_non_token_strings_alone() -> None:
         "secret",
         "password",
         "token",
+        "api_key",
+        "signing_key",
+        "auth_token",
+        "webhook_url",
+        "app_password",
+        "shared_password",
+        "api_token",
     ],
 )
 def test_redact_scrubs_sensitive_field_names(field: str) -> None:
@@ -163,3 +176,39 @@ def test_redact_headers_masks_signature_and_passes_others() -> None:
     assert out["Authorization"] == _REDACTED
     assert out["X-Warmbly-Signature"] == _REDACTED
     assert out["Content-Type"] == "application/json"
+
+
+def test_redact_scrubs_an_agency_key_inside_a_message() -> None:
+    out = redact({"message": "Invalid credential wmagency_AbC123"})
+    assert out == {"message": f"Invalid credential {_REDACTED}"}
+
+
+@respx.mock
+def test_sync_request_log_hides_provider_credentials(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    respx.post("https://api.warmbly.com/v1/store/cloudflare-accounts").mock(
+        return_value=httpx.Response(200, json={"id": "cf-1"})
+    )
+    with (
+        Warmbly(api_key="wmbly_test", max_retries=0) as client,
+        caplog.at_level(logging.DEBUG, logger="warmbly"),
+    ):
+        client.store.connect_cloudflare_account(api_token="cf-secret-token")
+    assert "cf-secret-token" not in caplog.text
+    assert _REDACTED in caplog.text
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_async_request_log_hides_provider_credentials(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    respx.post("https://api.warmbly.com/v1/store/cloudflare-accounts").mock(
+        return_value=httpx.Response(200, json={"id": "cf-1"})
+    )
+    async with AsyncWarmbly(api_key="wmbly_test", max_retries=0) as client:
+        with caplog.at_level(logging.DEBUG, logger="warmbly"):
+            await client.store.connect_cloudflare_account(api_token="cf-secret-token")
+    assert "cf-secret-token" not in caplog.text
+    assert _REDACTED in caplog.text

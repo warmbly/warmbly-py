@@ -28,15 +28,19 @@ from .._utils import drop_not_given
 __all__ = [
     "AgentDraft",
     "AgentDraftDiscarded",
+    "AgentDraftUpserted",
     "AsyncUnibox",
     "ComposeCandidates",
     "ComposeDraft",
     "ComposeDraftDeleted",
     "ComposeDraftSaved",
     "ComposeResult",
+    "FolderMove",
     "GeneratedDraft",
     "Message",
     "MessagePreview",
+    "ReplyHistory",
+    "ReplyHistoryMessage",
     "ScheduledSend",
     "ScheduledSendCancelled",
     "SeenResult",
@@ -51,7 +55,21 @@ __all__ = [
 
 
 class MessagePreview(BaseModel):
-    """One row of the inbox list: a message stripped down to its preview."""
+    """One row of the inbox list: a message stripped down to its preview.
+
+    ``ai_draft_skip_reason`` can appear on :meth:`Unibox.thread` rows when the
+    inbox agent chose not to draft a reply to that message.
+
+    :meth:`Unibox.thread` rows also carry what a reply needs: ``message_id``
+    (the RFC ``Message-ID``, for *in_reply_to*), ``cc``, ``reply_to`` and
+    ``reply_parent_id``, the stored message this one directly answers.
+    ``exclude_from_reply`` marks a draft or a forward filed into the
+    conversation, which is not part of its reply chain. ``sent_copy`` says the
+    row sits in Sent; it does not prove who wrote it. ``answers_mailbox_id``
+    is the sending mailbox when the reply reached a shared reply inbox.
+    ``campaign_id`` appears on list rows whose conversation belongs to a
+    campaign.
+    """
 
     id: str
     email_id: str | None = None
@@ -65,6 +83,15 @@ class MessagePreview(BaseModel):
     message_count: int | None = None
     has_unread: bool | None = None
     labels: Sequence[dict[str, Any]] = []
+    ai_draft_skip_reason: str | None = None
+    answers_mailbox_id: str | None = None
+    sent_copy: bool | None = None
+    message_id: str | None = None
+    reply_parent_id: str | None = None
+    cc: Sequence[str] = []
+    reply_to: Sequence[str] = []
+    exclude_from_reply: bool | None = None
+    campaign_id: str | None = None
 
 
 class Message(BaseModel):
@@ -79,6 +106,8 @@ class Message(BaseModel):
     """
 
     id: str
+    email_id: str | None = None
+    folder: str | None = None
     thread_id: str | None = None
     parent_id: str | None = None
     message_id: str | None = None
@@ -101,6 +130,27 @@ class Message(BaseModel):
     body_truncated: bool | None = None
 
 
+class ReplyHistoryMessage(BaseModel):
+    """One earlier message a quoted reply can carry."""
+
+    id: str
+    from_: str | None = Field(default=None, alias="from")
+    date: str | None = None
+    body_plain: str | None = None
+
+
+class ReplyHistory(BaseModel):
+    """Earlier messages missing from a message's own quote, nearest parent first.
+
+    ``notice`` is ``limited`` (the list was cut at 11 messages or 48,000
+    bytes), ``unlinked`` (a parent could not be matched), ``unavailable`` (a
+    stored body could not be read) or ``None``.
+    """
+
+    messages: Sequence[ReplyHistoryMessage] = []
+    notice: str | None = None
+
+
 class UnseenCount(BaseModel):
     """The unread count for the organization, or for one mailbox."""
 
@@ -112,7 +162,13 @@ class UniboxOverview(BaseModel):
 
     ``folders`` carries an ``{"folder", "unread", "total"}`` entry per
     canonical folder (``inbox``, ``sent``, ``drafts``, ``archive``, ``spam``,
-    ``trash``).
+    ``trash``). ``automated`` and ``automated_unread`` count conversations no
+    person wrote in; they are left out of the other counts, so ``unread``,
+    ``today``, ``week``, the inbox folder and the mailbox and tag entries do
+    not include them. ``drafts`` counts each visible thread once across
+    mailbox drafts and pending agent drafts. ``social_unread`` counts social
+    conversations with unread messages; it is ``None`` without the social
+    add-on or for a credential without ``READ_SOCIAL``.
     """
 
     total: int | None = None
@@ -121,9 +177,13 @@ class UniboxOverview(BaseModel):
     week: int | None = None
     snoozed: int | None = None
     awaiting_reply: int | None = None
+    automated: int | None = None
+    automated_unread: int | None = None
     awaiting_agent_draft: int | None = None
+    drafts: int | None = None
     scheduled_pending: int | None = None
     scheduled_pending_max: int | None = None
+    social_unread: int | None = None
     folders: Sequence[dict[str, Any]] = []
     mailboxes: Sequence[dict[str, Any]] = []
     tags: Sequence[dict[str, Any]] = []
@@ -229,18 +289,60 @@ class ComposeDraftDeleted(BaseModel):
 
 
 class AgentDraft(BaseModel):
-    """A reply the inbox agent drafted and is holding for human review."""
+    """A reply drafted by the inbox agent, or written by an API key through
+    :meth:`Unibox.upsert_thread_draft`, and held for human review.
+
+    ``source_message_id`` is the inbound message the draft answers and
+    ``in_reply_to`` that message's RFC ``Message-ID``, referenced on send.
+    ``model`` is the writer: the agent's model, or the ``source`` label an API
+    key gave. ``confidence`` is 0 to 1. ``status`` is ``pending``,
+    ``approved`` or ``discarded``; the approved send goes out as the mailbox's
+    owner (``owner_user_id``). ``automatic_reply`` is ``interested``,
+    ``details`` or ``meeting`` when a workspace rule will send the draft by
+    itself; discard it while it is pending to stop that.
+    """
 
     id: str
     organization_id: str | None = None
-    thread_id: str | None = None
+    #: Never sent by the API; the mailbox is ``email_account_id``. Kept so
+    #: code that reads it still gets ``None``.
     email_id: str | None = None
     email_account_id: str | None = None
+    owner_user_id: str | None = None
+    thread_id: str | None = None
+    source_message_id: str | None = None
+    contact_id: str | None = None
+    campaign_id: str | None = None
+    to_addr: str | None = None
     subject: str | None = None
+    in_reply_to: str | None = None
     body: str | None = None
+    intent_class: str | None = None
+    automatic_reply: str | None = None
+    confidence: float | None = None
+    model: str | None = None
     status: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
+
+
+class AgentDraftUpserted(BaseModel):
+    """The result of writing a reply draft for a thread.
+
+    ``created`` is ``False`` when an existing pending draft was replaced.
+    """
+
+    id: str
+    status: str | None = None
+    created: bool | None = None
+
+
+class FolderMove(BaseModel):
+    """The filing a :meth:`Unibox.move_folder` call applied."""
+
+    email_ids: Sequence[str] = []
+    thread_ids: Sequence[str] = []
+    folder: str | None = None
 
 
 class AgentDraftDiscarded(BaseModel):
@@ -307,8 +409,16 @@ def _list_query(
     agent_drafts: NotGivenOr[bool],
     uncategorized: NotGivenOr[bool],
     category_ids: NotGivenOr[Sequence[str]],
+    tag_ids: NotGivenOr[Sequence[str]],
+    automated: NotGivenOr[bool],
+    include_archived: NotGivenOr[bool],
+    campaign_id: NotGivenOr[str],
+    contact_id: NotGivenOr[str],
     since: NotGivenOr[str],
     until: NotGivenOr[str],
+    sort: NotGivenOr[str] = NOT_GIVEN,
+    read_state: NotGivenOr[str] = NOT_GIVEN,
+    waiting_on_me: NotGivenOr[bool] = NOT_GIVEN,
 ) -> dict[str, Any]:
     """Build the ``GET /unibox`` query string.
 
@@ -333,8 +443,22 @@ def _list_query(
         "category_ids": (
             ",".join(category_ids) if is_given(category_ids) else NOT_GIVEN
         ),
+        "tag_ids": ",".join(tag_ids) if is_given(tag_ids) else NOT_GIVEN,
+        "automated": (
+            ("true" if automated else "false") if is_given(automated) else NOT_GIVEN
+        ),
+        "include_archived": "true" if include_archived is True else NOT_GIVEN,
+        "campaign_id": campaign_id,
+        "contact_id": contact_id,
         "since": since,
         "until": until,
+        "sort": sort,
+        "read_state": read_state,
+        "waiting_on_me": (
+            ("true" if waiting_on_me else "false")
+            if is_given(waiting_on_me)
+            else NOT_GIVEN
+        ),
     }
 
 
@@ -351,6 +475,9 @@ def _reply_body(
     thread_id: NotGivenOr[str],
     send_mode: NotGivenOr[str],
     scheduled_at: NotGivenOr[str],
+    forward_message_id: NotGivenOr[str],
+    quote_message_id: NotGivenOr[str],
+    quote_history_ids: NotGivenOr[Sequence[str]],
 ) -> dict[str, Any]:
     return drop_not_given(
         {
@@ -365,6 +492,11 @@ def _reply_body(
             "thread_id": thread_id,
             "send_mode": send_mode,
             "scheduled_at": scheduled_at,
+            "forward_message_id": forward_message_id,
+            "quote_message_id": quote_message_id,
+            "quote_history_ids": (
+                list(quote_history_ids) if is_given(quote_history_ids) else NOT_GIVEN
+            ),
         }
     )
 
@@ -440,8 +572,16 @@ class Unibox(SyncAPIResource):
         agent_drafts: NotGivenOr[bool] = NOT_GIVEN,
         uncategorized: NotGivenOr[bool] = NOT_GIVEN,
         category_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        tag_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        automated: NotGivenOr[bool] = NOT_GIVEN,
+        include_archived: NotGivenOr[bool] = NOT_GIVEN,
+        campaign_id: NotGivenOr[str] = NOT_GIVEN,
+        contact_id: NotGivenOr[str] = NOT_GIVEN,
         since: NotGivenOr[str] = NOT_GIVEN,
         until: NotGivenOr[str] = NOT_GIVEN,
+        sort: NotGivenOr[str] = NOT_GIVEN,
+        read_state: NotGivenOr[str] = NOT_GIVEN,
+        waiting_on_me: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> SyncCursorPage[MessagePreview]:
         """List inbox messages, newest first (auto-paginating).
@@ -457,15 +597,33 @@ class Unibox(SyncAPIResource):
             from_: Match the sender address.
             address: Match either side of the conversation.
             subject: Match the subject.
-            unseen: Only unread messages.
+            unseen: Legacy unread filter; ``True`` is the same as
+                ``read_state="unread"``, which takes precedence.
             snoozed: ``"only"`` or ``"exclude"`` to include or hide snoozed
                 threads.
             awaiting_reply: Only threads waiting on a reply from you.
             agent_drafts: Only threads with a pending inbox-agent draft.
             uncategorized: Only threads carrying no conversation labels.
             category_ids: Only threads carrying any of these labels.
+            tag_ids: Only mail in mailboxes carrying any of these mailbox
+                tag ids. Ids that are not UUIDs are dropped.
+            automated: ``True`` lists only conversations no person wrote in,
+                ``False`` leaves them out; omit for both.
+            include_archived: Also return conversations that were filed
+                (archived).
+            campaign_id: Only conversations of this campaign.
+            contact_id: Only conversations with this contact.
             since: Lower bound on the message date (RFC 3339).
             until: Upper bound on the message date (RFC 3339).
+            sort: ``newest`` (default) or ``oldest``, by each conversation's
+                latest matching message. Keep it the same across pages.
+            read_state: ``unread`` (threads with an unread matching message)
+                or ``read`` (every matching message read); omit for both.
+            waiting_on_me: ``True`` lists conversations whose last Inbox or
+                Sent message came from outside the workspace and is still in
+                Inbox. Use it with ``folder="inbox"`` or *email_ids*; message
+                searches, other folders, *include_archived*, *direction* and
+                *awaiting_reply* are refused with ``invalid_filter``.
         """
         return self._get_api_list(
             "/unibox",
@@ -485,6 +643,71 @@ class Unibox(SyncAPIResource):
                 agent_drafts=agent_drafts,
                 uncategorized=uncategorized,
                 category_ids=category_ids,
+                tag_ids=tag_ids,
+                automated=automated,
+                include_archived=include_archived,
+                campaign_id=campaign_id,
+                contact_id=contact_id,
+                since=since,
+                until=until,
+                sort=sort,
+                read_state=read_state,
+                waiting_on_me=waiting_on_me,
+            ),
+            options=options,
+        )
+
+    def waiting_on_me(
+        self,
+        *,
+        limit: NotGivenOr[int] = NOT_GIVEN,
+        cursor: NotGivenOr[str] = NOT_GIVEN,
+        email_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        unseen: NotGivenOr[bool] = NOT_GIVEN,
+        snoozed: NotGivenOr[str] = NOT_GIVEN,
+        agent_drafts: NotGivenOr[bool] = NOT_GIVEN,
+        uncategorized: NotGivenOr[bool] = NOT_GIVEN,
+        category_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        tag_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        automated: NotGivenOr[bool] = NOT_GIVEN,
+        campaign_id: NotGivenOr[str] = NOT_GIVEN,
+        contact_id: NotGivenOr[str] = NOT_GIVEN,
+        since: NotGivenOr[str] = NOT_GIVEN,
+        until: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> SyncCursorPage[MessagePreview]:
+        """List Inbox conversations waiting on your reply (auto-paginating).
+
+        Conversations whose last Inbox or Sent message came from outside the
+        workspace and that are still in the Inbox. A confirmed reply counts
+        even before its Sent copy syncs. Takes the Inbox and mailbox filters
+        of :meth:`list`; other folders, archived mail, ``direction``,
+        ``awaiting_reply`` and message searches are refused there, so they are
+        not offered here. Requires the ``READ_UNIBOX`` permission.
+        """
+        return self._get_api_list(
+            "/unibox/waiting-on-me",
+            model=MessagePreview,
+            query=_list_query(
+                limit=limit,
+                cursor=cursor,
+                email_ids=email_ids,
+                folder=NOT_GIVEN,
+                direction=NOT_GIVEN,
+                from_=NOT_GIVEN,
+                address=NOT_GIVEN,
+                subject=NOT_GIVEN,
+                unseen=unseen,
+                snoozed=snoozed,
+                awaiting_reply=NOT_GIVEN,
+                agent_drafts=agent_drafts,
+                uncategorized=uncategorized,
+                category_ids=category_ids,
+                tag_ids=tag_ids,
+                automated=automated,
+                include_archived=NOT_GIVEN,
+                campaign_id=campaign_id,
+                contact_id=contact_id,
                 since=since,
                 until=until,
             ),
@@ -492,10 +715,46 @@ class Unibox(SyncAPIResource):
         )
 
     def retrieve(
-        self, message_id: str, *, options: RequestOptions | None = None
+        self,
+        message_id: str,
+        *,
+        mark_seen: NotGivenOr[bool] = NOT_GIVEN,
+        options: RequestOptions | None = None,
     ) -> Message:
-        """Retrieve a single message by id."""
-        return self._get(f"/unibox/{message_id}", cast_to=Message, options=options)
+        """Retrieve a single message by id.
+
+        Opening a message marks it read, here and in the mailbox itself.
+        Requires the ``READ_UNIBOX`` permission.
+
+        Args:
+            message_id: The stored message id.
+            mark_seen: ``False`` leaves the read state unchanged. An older
+                server ignores it.
+        """
+        return self._get(
+            f"/unibox/{message_id}",
+            cast_to=Message,
+            query={"mark_seen": mark_seen},
+            options=options,
+        )
+
+    def reply_history(
+        self, message_id: str, *, options: RequestOptions | None = None
+    ) -> ReplyHistory:
+        """Preview the earlier messages a quoted reply can carry.
+
+        Review the text, then pass the ids in order to :meth:`reply` as
+        *quote_history_ids*, with *message_id* as *quote_message_id*. Leaves
+        every read state unchanged. Requires the ``READ_UNIBOX`` permission.
+
+        Args:
+            message_id: The stored message being answered.
+        """
+        return self._get(
+            f"/unibox/{message_id}/reply-history",
+            cast_to=ReplyHistory,
+            options=options,
+        )
 
     def thread(
         self,
@@ -623,9 +882,15 @@ class Unibox(SyncAPIResource):
         thread_id: NotGivenOr[str] = NOT_GIVEN,
         send_mode: NotGivenOr[str] = NOT_GIVEN,
         scheduled_at: NotGivenOr[str] = NOT_GIVEN,
+        forward_message_id: NotGivenOr[str] = NOT_GIVEN,
+        quote_message_id: NotGivenOr[str] = NOT_GIVEN,
+        quote_history_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> SendResult:
-        """Send a reply from a connected mailbox.
+        """Send a reply, or forward a stored message, from a connected mailbox.
+
+        Requires the ``WRITE_UNIBOX`` permission, plus ``READ_UNIBOX`` to
+        forward or quote a message.
 
         Args:
             email_account_id: The mailbox to send from.
@@ -638,6 +903,15 @@ class Unibox(SyncAPIResource):
             send_mode: ``"instant"`` (the default) or ``"scheduled"``.
             scheduled_at: When to send, for ``send_mode="scheduled"``
                 (RFC 3339).
+            forward_message_id: Makes this a forward of that stored message,
+                which goes out under the body and signature.
+            quote_message_id: Quote that stored message under the reply, the
+                way mail clients do. Ignored on a forward. A message whose
+                full body is not stored is not quoted.
+            quote_history_ids: Earlier messages to quote as well: the ids from
+                :meth:`reply_history`, in order. Needs *quote_message_id* and
+                its *thread_id*; a list that no longer matches answers
+                ``400``.
         """
         return self._post(
             "/unibox/reply",
@@ -654,6 +928,9 @@ class Unibox(SyncAPIResource):
                 thread_id=thread_id,
                 send_mode=send_mode,
                 scheduled_at=scheduled_at,
+                forward_message_id=forward_message_id,
+                quote_message_id=quote_message_id,
+                quote_history_ids=quote_history_ids,
             ),
             options=options,
         )
@@ -804,11 +1081,25 @@ class Unibox(SyncAPIResource):
 
     # -- inbox agent drafts --------------------------------------------------
     def list_agent_drafts(
-        self, *, options: RequestOptions | None = None
+        self,
+        *,
+        thread_id: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
     ) -> SyncCursorPage[AgentDraft]:
-        """List the inbox agent's pending drafts, newest first."""
+        """List the inbox agent's pending drafts, newest first.
+
+        Without *thread_id* this is up to 100 pending drafts across the
+        workspace. Requires the ``read_unibox`` scope.
+
+        Args:
+            thread_id: Only the pending drafts of this conversation.
+            options: Per-request overrides.
+        """
         return self._get_api_list(
-            "/unibox/agent-drafts", model=AgentDraft, options=options
+            "/unibox/agent-drafts",
+            model=AgentDraft,
+            query=drop_not_given({"thread_id": thread_id}),
+            options=options,
         )
 
     def approve_agent_draft(
@@ -816,6 +1107,7 @@ class Unibox(SyncAPIResource):
         draft_id: str,
         *,
         body: NotGivenOr[str] = NOT_GIVEN,
+        expected_subject: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> SendResult:
         """Approve an agent draft and send it.
@@ -823,11 +1115,15 @@ class Unibox(SyncAPIResource):
         Args:
             draft_id: The draft to approve.
             body: An edited body to send instead of the drafted one.
+            expected_subject: The subject you reviewed (``""`` for none). The
+                draft is sent only while it still carries it, and otherwise
+                answers ``409`` ``draft_changed``. Needs *body*. An older
+                server ignores it.
         """
         return self._post(
             f"/unibox/agent-drafts/{draft_id}/approve",
             cast_to=SendResult,
-            body=drop_not_given({"body": body}),
+            body=drop_not_given({"body": body, "expected_subject": expected_subject}),
             options=options,
         )
 
@@ -838,6 +1134,105 @@ class Unibox(SyncAPIResource):
         return self._post(
             f"/unibox/agent-drafts/{draft_id}/discard",
             cast_to=AgentDraftDiscarded,
+            options=options,
+        )
+
+    # -- filing and thread drafts --------------------------------------------
+    def move_folder(
+        self,
+        *,
+        folder: str,
+        email_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        thread_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> FolderMove:
+        """Re-file messages or whole conversations into a folder.
+
+        The body names the destination, not a change, so a retry converges.
+        Where the mailbox has ``relay_folder_moves`` on (the default), the move
+        is relayed to the provider after the response, best-effort.
+
+        Requires the ``WRITE_UNIBOX`` permission.
+
+        Args:
+            folder: ``"inbox"``, ``"archive"`` or ``"trash"``. ``sent``,
+                ``drafts`` and ``spam`` are placements a provider reaches and
+                are refused with a ``400``.
+            email_ids: Message ids to file (max 500).
+            thread_ids: Conversations to file (max 500). Prefer these when you
+                have one: filing part of a conversation leaves it listed,
+                because a thread shows wherever any message of it still sits.
+        """
+        return self._patch(
+            "/unibox/folder",
+            cast_to=FolderMove,
+            body=drop_not_given(
+                {
+                    "email_ids": (
+                        list(email_ids) if is_given(email_ids) else NOT_GIVEN
+                    ),
+                    "thread_ids": (
+                        list(thread_ids) if is_given(thread_ids) else NOT_GIVEN
+                    ),
+                    "folder": folder,
+                }
+            ),
+            options=options,
+        )
+
+    def upsert_thread_draft(
+        self,
+        *,
+        thread_id: str,
+        body: str,
+        source: str,
+        intent_class: NotGivenOr[str] = NOT_GIVEN,
+        confidence: NotGivenOr[float] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> AgentDraftUpserted:
+        """Hand in a reply you wrote, for the team to review in Drafts.
+
+        The draft answers the newest message on the thread that came from
+        someone else. It replaces the body of the thread's pending draft, or
+        creates a pending draft addressed to that sender with the subject
+        ``Re: ...``; if the pending draft answered an *older* message it is
+        pointed at the newest one under a new ``id``, so an approval of the
+        version that answered the older message sends nothing. It never sends
+        and never changes an approved or discarded draft, and repeating the
+        call is safe.
+
+        Requires the ``WRITE_UNIBOX`` permission. A key limited to certain
+        mailboxes can only draft on threads that arrive in them.
+
+        Args:
+            thread_id: The thread to answer (at most 998 characters).
+            body: The reply, plain text, up to 8000 characters.
+            source: A short label naming the tool that wrote it (letters,
+                digits, dot, dash or underscore; at most 40), kept as the
+                draft's ``model``.
+            intent_class: An optional classification (at most 40 characters).
+            confidence: An optional score from 0 to 1.
+
+        Raises:
+            NotFoundError: ``thread_not_found`` when the workspace has no
+                inbound message on the thread.
+            ConflictError: ``already_sent`` when an approved draft already
+                answers the newest inbound message, or ``draft_discarded``
+                when a discarded one does. Nothing is changed. A reply that
+                arrives later gets a fresh pending draft.
+        """
+        return self._put(
+            "/unibox/ai-drafts/by-thread",
+            cast_to=AgentDraftUpserted,
+            body=drop_not_given(
+                {
+                    "thread_id": thread_id,
+                    "body": body,
+                    "source": source,
+                    "intent_class": intent_class,
+                    "confidence": confidence,
+                }
+            ),
             options=options,
         )
 
@@ -925,8 +1320,16 @@ class AsyncUnibox(AsyncAPIResource):
         agent_drafts: NotGivenOr[bool] = NOT_GIVEN,
         uncategorized: NotGivenOr[bool] = NOT_GIVEN,
         category_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        tag_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        automated: NotGivenOr[bool] = NOT_GIVEN,
+        include_archived: NotGivenOr[bool] = NOT_GIVEN,
+        campaign_id: NotGivenOr[str] = NOT_GIVEN,
+        contact_id: NotGivenOr[str] = NOT_GIVEN,
         since: NotGivenOr[str] = NOT_GIVEN,
         until: NotGivenOr[str] = NOT_GIVEN,
+        sort: NotGivenOr[str] = NOT_GIVEN,
+        read_state: NotGivenOr[str] = NOT_GIVEN,
+        waiting_on_me: NotGivenOr[bool] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> AsyncPaginator[MessagePreview]:
         """List inbox messages, newest first (auto-paginating).
@@ -942,15 +1345,33 @@ class AsyncUnibox(AsyncAPIResource):
             from_: Match the sender address.
             address: Match either side of the conversation.
             subject: Match the subject.
-            unseen: Only unread messages.
+            unseen: Legacy unread filter; ``True`` is the same as
+                ``read_state="unread"``, which takes precedence.
             snoozed: ``"only"`` or ``"exclude"`` to include or hide snoozed
                 threads.
             awaiting_reply: Only threads waiting on a reply from you.
             agent_drafts: Only threads with a pending inbox-agent draft.
             uncategorized: Only threads carrying no conversation labels.
             category_ids: Only threads carrying any of these labels.
+            tag_ids: Only mail in mailboxes carrying any of these mailbox
+                tag ids. Ids that are not UUIDs are dropped.
+            automated: ``True`` lists only conversations no person wrote in,
+                ``False`` leaves them out; omit for both.
+            include_archived: Also return conversations that were filed
+                (archived).
+            campaign_id: Only conversations of this campaign.
+            contact_id: Only conversations with this contact.
             since: Lower bound on the message date (RFC 3339).
             until: Upper bound on the message date (RFC 3339).
+            sort: ``newest`` (default) or ``oldest``, by each conversation's
+                latest matching message. Keep it the same across pages.
+            read_state: ``unread`` (threads with an unread matching message)
+                or ``read`` (every matching message read); omit for both.
+            waiting_on_me: ``True`` lists conversations whose last Inbox or
+                Sent message came from outside the workspace and is still in
+                Inbox. Use it with ``folder="inbox"`` or *email_ids*; message
+                searches, other folders, *include_archived*, *direction* and
+                *awaiting_reply* are refused with ``invalid_filter``.
         """
         return self._get_api_list(
             "/unibox",
@@ -970,6 +1391,71 @@ class AsyncUnibox(AsyncAPIResource):
                 agent_drafts=agent_drafts,
                 uncategorized=uncategorized,
                 category_ids=category_ids,
+                tag_ids=tag_ids,
+                automated=automated,
+                include_archived=include_archived,
+                campaign_id=campaign_id,
+                contact_id=contact_id,
+                since=since,
+                until=until,
+                sort=sort,
+                read_state=read_state,
+                waiting_on_me=waiting_on_me,
+            ),
+            options=options,
+        )
+
+    def waiting_on_me(
+        self,
+        *,
+        limit: NotGivenOr[int] = NOT_GIVEN,
+        cursor: NotGivenOr[str] = NOT_GIVEN,
+        email_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        unseen: NotGivenOr[bool] = NOT_GIVEN,
+        snoozed: NotGivenOr[str] = NOT_GIVEN,
+        agent_drafts: NotGivenOr[bool] = NOT_GIVEN,
+        uncategorized: NotGivenOr[bool] = NOT_GIVEN,
+        category_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        tag_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        automated: NotGivenOr[bool] = NOT_GIVEN,
+        campaign_id: NotGivenOr[str] = NOT_GIVEN,
+        contact_id: NotGivenOr[str] = NOT_GIVEN,
+        since: NotGivenOr[str] = NOT_GIVEN,
+        until: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> AsyncPaginator[MessagePreview]:
+        """List Inbox conversations waiting on your reply (auto-paginating).
+
+        Conversations whose last Inbox or Sent message came from outside the
+        workspace and that are still in the Inbox. A confirmed reply counts
+        even before its Sent copy syncs. Takes the Inbox and mailbox filters
+        of :meth:`list`; other folders, archived mail, ``direction``,
+        ``awaiting_reply`` and message searches are refused there, so they are
+        not offered here. Requires the ``READ_UNIBOX`` permission.
+        """
+        return self._get_api_list(
+            "/unibox/waiting-on-me",
+            model=MessagePreview,
+            query=_list_query(
+                limit=limit,
+                cursor=cursor,
+                email_ids=email_ids,
+                folder=NOT_GIVEN,
+                direction=NOT_GIVEN,
+                from_=NOT_GIVEN,
+                address=NOT_GIVEN,
+                subject=NOT_GIVEN,
+                unseen=unseen,
+                snoozed=snoozed,
+                awaiting_reply=NOT_GIVEN,
+                agent_drafts=agent_drafts,
+                uncategorized=uncategorized,
+                category_ids=category_ids,
+                tag_ids=tag_ids,
+                automated=automated,
+                include_archived=NOT_GIVEN,
+                campaign_id=campaign_id,
+                contact_id=contact_id,
                 since=since,
                 until=until,
             ),
@@ -977,11 +1463,45 @@ class AsyncUnibox(AsyncAPIResource):
         )
 
     async def retrieve(
-        self, message_id: str, *, options: RequestOptions | None = None
+        self,
+        message_id: str,
+        *,
+        mark_seen: NotGivenOr[bool] = NOT_GIVEN,
+        options: RequestOptions | None = None,
     ) -> Message:
-        """Retrieve a single message by id."""
+        """Retrieve a single message by id.
+
+        Opening a message marks it read, here and in the mailbox itself.
+        Requires the ``READ_UNIBOX`` permission.
+
+        Args:
+            message_id: The stored message id.
+            mark_seen: ``False`` leaves the read state unchanged. An older
+                server ignores it.
+        """
         return await self._get(
-            f"/unibox/{message_id}", cast_to=Message, options=options
+            f"/unibox/{message_id}",
+            cast_to=Message,
+            query={"mark_seen": mark_seen},
+            options=options,
+        )
+
+    async def reply_history(
+        self, message_id: str, *, options: RequestOptions | None = None
+    ) -> ReplyHistory:
+        """Preview the earlier messages a quoted reply can carry.
+
+        Review the text, then pass the ids in order to :meth:`reply` as
+        *quote_history_ids*, with *message_id* as *quote_message_id*. Leaves
+        every read state unchanged. Requires the ``READ_UNIBOX`` permission.
+
+        Args:
+            message_id: The stored message being answered.
+        """
+        return await self._get(
+            f"/unibox/{message_id}/reply-history",
+            cast_to=ReplyHistory,
+            options=options,
         )
 
     def thread(
@@ -1114,9 +1634,15 @@ class AsyncUnibox(AsyncAPIResource):
         thread_id: NotGivenOr[str] = NOT_GIVEN,
         send_mode: NotGivenOr[str] = NOT_GIVEN,
         scheduled_at: NotGivenOr[str] = NOT_GIVEN,
+        forward_message_id: NotGivenOr[str] = NOT_GIVEN,
+        quote_message_id: NotGivenOr[str] = NOT_GIVEN,
+        quote_history_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> SendResult:
-        """Send a reply from a connected mailbox.
+        """Send a reply, or forward a stored message, from a connected mailbox.
+
+        Requires the ``WRITE_UNIBOX`` permission, plus ``READ_UNIBOX`` to
+        forward or quote a message.
 
         Args:
             email_account_id: The mailbox to send from.
@@ -1129,6 +1655,15 @@ class AsyncUnibox(AsyncAPIResource):
             send_mode: ``"instant"`` (the default) or ``"scheduled"``.
             scheduled_at: When to send, for ``send_mode="scheduled"``
                 (RFC 3339).
+            forward_message_id: Makes this a forward of that stored message,
+                which goes out under the body and signature.
+            quote_message_id: Quote that stored message under the reply, the
+                way mail clients do. Ignored on a forward. A message whose
+                full body is not stored is not quoted.
+            quote_history_ids: Earlier messages to quote as well: the ids from
+                :meth:`reply_history`, in order. Needs *quote_message_id* and
+                its *thread_id*; a list that no longer matches answers
+                ``400``.
         """
         return await self._post(
             "/unibox/reply",
@@ -1145,6 +1680,9 @@ class AsyncUnibox(AsyncAPIResource):
                 thread_id=thread_id,
                 send_mode=send_mode,
                 scheduled_at=scheduled_at,
+                forward_message_id=forward_message_id,
+                quote_message_id=quote_message_id,
+                quote_history_ids=quote_history_ids,
             ),
             options=options,
         )
@@ -1295,11 +1833,25 @@ class AsyncUnibox(AsyncAPIResource):
 
     # -- inbox agent drafts --------------------------------------------------
     def list_agent_drafts(
-        self, *, options: RequestOptions | None = None
+        self,
+        *,
+        thread_id: NotGivenOr[str] = NOT_GIVEN,
+        options: RequestOptions | None = None,
     ) -> AsyncPaginator[AgentDraft]:
-        """List the inbox agent's pending drafts, newest first."""
+        """List the inbox agent's pending drafts, newest first.
+
+        Without *thread_id* this is up to 100 pending drafts across the
+        workspace. Requires the ``read_unibox`` scope.
+
+        Args:
+            thread_id: Only the pending drafts of this conversation.
+            options: Per-request overrides.
+        """
         return self._get_api_list(
-            "/unibox/agent-drafts", model=AgentDraft, options=options
+            "/unibox/agent-drafts",
+            model=AgentDraft,
+            query=drop_not_given({"thread_id": thread_id}),
+            options=options,
         )
 
     async def approve_agent_draft(
@@ -1307,6 +1859,7 @@ class AsyncUnibox(AsyncAPIResource):
         draft_id: str,
         *,
         body: NotGivenOr[str] = NOT_GIVEN,
+        expected_subject: NotGivenOr[str] = NOT_GIVEN,
         options: RequestOptions | None = None,
     ) -> SendResult:
         """Approve an agent draft and send it.
@@ -1314,11 +1867,15 @@ class AsyncUnibox(AsyncAPIResource):
         Args:
             draft_id: The draft to approve.
             body: An edited body to send instead of the drafted one.
+            expected_subject: The subject you reviewed (``""`` for none). The
+                draft is sent only while it still carries it, and otherwise
+                answers ``409`` ``draft_changed``. Needs *body*. An older
+                server ignores it.
         """
         return await self._post(
             f"/unibox/agent-drafts/{draft_id}/approve",
             cast_to=SendResult,
-            body=drop_not_given({"body": body}),
+            body=drop_not_given({"body": body, "expected_subject": expected_subject}),
             options=options,
         )
 
@@ -1329,6 +1886,105 @@ class AsyncUnibox(AsyncAPIResource):
         return await self._post(
             f"/unibox/agent-drafts/{draft_id}/discard",
             cast_to=AgentDraftDiscarded,
+            options=options,
+        )
+
+    # -- filing and thread drafts --------------------------------------------
+    async def move_folder(
+        self,
+        *,
+        folder: str,
+        email_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        thread_ids: NotGivenOr[Sequence[str]] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> FolderMove:
+        """Re-file messages or whole conversations into a folder.
+
+        The body names the destination, not a change, so a retry converges.
+        Where the mailbox has ``relay_folder_moves`` on (the default), the move
+        is relayed to the provider after the response, best-effort.
+
+        Requires the ``WRITE_UNIBOX`` permission.
+
+        Args:
+            folder: ``"inbox"``, ``"archive"`` or ``"trash"``. ``sent``,
+                ``drafts`` and ``spam`` are placements a provider reaches and
+                are refused with a ``400``.
+            email_ids: Message ids to file (max 500).
+            thread_ids: Conversations to file (max 500). Prefer these when you
+                have one: filing part of a conversation leaves it listed,
+                because a thread shows wherever any message of it still sits.
+        """
+        return await self._patch(
+            "/unibox/folder",
+            cast_to=FolderMove,
+            body=drop_not_given(
+                {
+                    "email_ids": (
+                        list(email_ids) if is_given(email_ids) else NOT_GIVEN
+                    ),
+                    "thread_ids": (
+                        list(thread_ids) if is_given(thread_ids) else NOT_GIVEN
+                    ),
+                    "folder": folder,
+                }
+            ),
+            options=options,
+        )
+
+    async def upsert_thread_draft(
+        self,
+        *,
+        thread_id: str,
+        body: str,
+        source: str,
+        intent_class: NotGivenOr[str] = NOT_GIVEN,
+        confidence: NotGivenOr[float] = NOT_GIVEN,
+        options: RequestOptions | None = None,
+    ) -> AgentDraftUpserted:
+        """Hand in a reply you wrote, for the team to review in Drafts.
+
+        The draft answers the newest message on the thread that came from
+        someone else. It replaces the body of the thread's pending draft, or
+        creates a pending draft addressed to that sender with the subject
+        ``Re: ...``; if the pending draft answered an *older* message it is
+        pointed at the newest one under a new ``id``, so an approval of the
+        version that answered the older message sends nothing. It never sends
+        and never changes an approved or discarded draft, and repeating the
+        call is safe.
+
+        Requires the ``WRITE_UNIBOX`` permission. A key limited to certain
+        mailboxes can only draft on threads that arrive in them.
+
+        Args:
+            thread_id: The thread to answer (at most 998 characters).
+            body: The reply, plain text, up to 8000 characters.
+            source: A short label naming the tool that wrote it (letters,
+                digits, dot, dash or underscore; at most 40), kept as the
+                draft's ``model``.
+            intent_class: An optional classification (at most 40 characters).
+            confidence: An optional score from 0 to 1.
+
+        Raises:
+            NotFoundError: ``thread_not_found`` when the workspace has no
+                inbound message on the thread.
+            ConflictError: ``already_sent`` when an approved draft already
+                answers the newest inbound message, or ``draft_discarded``
+                when a discarded one does. Nothing is changed. A reply that
+                arrives later gets a fresh pending draft.
+        """
+        return await self._put(
+            "/unibox/ai-drafts/by-thread",
+            cast_to=AgentDraftUpserted,
+            body=drop_not_given(
+                {
+                    "thread_id": thread_id,
+                    "body": body,
+                    "source": source,
+                    "intent_class": intent_class,
+                    "confidence": confidence,
+                }
+            ),
             options=options,
         )
 

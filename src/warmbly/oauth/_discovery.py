@@ -48,6 +48,13 @@ class AuthorizationServerMetadata(BaseModel):
         code_challenge_methods_supported: Supported PKCE methods (``S256``).
         token_endpoint_auth_methods_supported: Supported client-auth methods.
         scopes_supported: Scopes the server advertises.
+        registration_endpoint: The RFC 7591 dynamic client registration
+            endpoint.
+        client_id_metadata_document_supported: ``True`` when a public client
+            may use the HTTPS URL of its own metadata document as its
+            ``client_id`` instead of registering.
+        authorization_response_iss_parameter_supported: ``True`` when the
+            authorization response carries ``iss`` (RFC 9207).
     """
 
     issuer: str | None = None
@@ -59,6 +66,9 @@ class AuthorizationServerMetadata(BaseModel):
     code_challenge_methods_supported: list[str] | None = None
     token_endpoint_auth_methods_supported: list[str] | None = None
     scopes_supported: list[str] | None = None
+    registration_endpoint: str | None = None
+    client_id_metadata_document_supported: bool | None = None
+    authorization_response_iss_parameter_supported: bool | None = None
 
 
 def _metadata_url(issuer: str) -> str:
